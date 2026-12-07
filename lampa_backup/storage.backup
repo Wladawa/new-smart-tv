@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<map>
+    <string name="menu_sort">["Главная","Лента","Фильмы","Мультфильмы","Сериалы","Персоны","Каталог","Фильтр","Релизы","Аниме","Избранное","История","Подписки","Расписание","Торренты","Спорт","Shots","NUMParser"]</string>
+    <string name="plugins">[{"url":"http://cub.red/plugin/tracks","status":1},{"url":"http://tvigl.github.io/plugins/torrents_styles.js","status":1},{"url":"http://plugin.rootu.top/ts-preload.js","status":1},{"url":"http://num.jac-red.ru/plugin/nmprs.js","status":1},{"url":"https://bwa.ad/rs","status":1},{"url":"https://modss.tv","status":1,"name":"MODS's","author":"@modssmy_bot"}]</string>
+    <string name="language">ru</string>
+    <string name="modss_show_vip">true</string>
+    <string name="tmdb_lang">ru</string>
+    <string name="parse_in_search">false</string>
+    <string name="jackett_url2">jac_red</string>
+    <string name="torrents_filter">{"voice":[],"tracker":[],"season":[]}</string>
+    <string name="player_subs_shift_time">0</string>
+    <string name="internal_torrclient">false</string>
+    <string name="keyboard_default_lang">en</string>
+    <string name="parser_torrent_type">jackett</string>
+    <string name="platform">android</string>
+    <string name="native">true</string>
+    <string name="torrserver_url" />
+    <string name="plugins_blacklist">["lampa.line.pm","llpp.in/v/vod.js","xabb.ru/h.js","ebu.land","abu.land","lampa32.github.io/torrserver.js","abmsx.tech/torrserver.js","cxlampa.github.io/cub_off.js","lampatv.fun","xiaomishka.github.io/lampa/ads.js","xiaomishka.github.io","uspeh.sbs/app.js","andreyurl54.github.io","torrs.su","uspeh.sbs/ss.js","uspeh.sbs","usph.xyz/aa.js","lampa.land/plugins/r.js","tvigl.info/plugins/shots.js","94.103.90.167","jacred.xyz"]</string>
+    <string name="jackett_interview">all</string>
+    <string name="agree_installation">true</string>
+    <string name="jackett_url">jac.red</string>
+    <string name="parser_use">true</string>
+    <string name="player_normalization">true</string>
+    <string name="parse_lang">df_lg</string>
+    <string name="jackett_key" />
+</map>
