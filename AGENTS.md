@@ -37,7 +37,7 @@
 
 # SmartTVTuner («New Smart») — Полная база знаний проекта
 - **Application ID:** `com.example.smarttvtuner` (MainActivity: `.MainActivity`, AccessibilityService: `.VoiceButtonService`, Application: `.SmartTvApplication`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`).
-- **Готовый APK:** `release\New_Smart.apk` (`v1.2`, `versionCode = 3`, ~4.92 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; поддерживает `keystore.properties` для единого релизного ключа, при его отсутствии подписывается debug-ключом).
+- **Готовый APK:** `release\New_Smart.apk` (`v1.2.1`, `versionCode = 4`, ~4.92 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; поддерживает `keystore.properties` для единого релизного ключа, при его отсутствии подписывается debug-ключом).
 - **Backups:** Локальные ZIP-архивы `app\src` сохраняются в `backups\` после подтверждённых сборок (на Windows использовать `[System.IO.Compression.ZipFile]::CreateFromDirectory`, не `Compress-Archive`).
 
 ## Проверенные устройства
@@ -57,7 +57,7 @@
 - `VoiceButtonService.kt` + `BootLaunchReceiver.kt` — перехват кнопки «Домой», голосовых кнопок и автозапуск без ADB на Google TV / Fire TV.
 - `AfrManager.kt` + `AfrSettingsOverlay.kt` + `IptvPlayerOverlay.kt` — центр AFR и встроенный Media3 ExoPlayer IPTV с адаптивным буфером и нативным AFR.
 - `LampaRecommendationsManager.kt` + `MediaHistoryShelves.kt` + `ShelvesDrawer.kt` — полка «РЕКОМЕНДАЦИИ LAMPA» (11 жанров, смена кнопкой `◀` на первом постере, TMDB + зеркало `apitmdb.cub.red`), «ИСТОРИЯ» и «ПРОДОЛЖИТЬ ПРОСМОТР», Zero-Recomposition GPU-переключение полок.
-- `AiAssistantManager.kt` + `MovieSearchOverlays.kt` + `GlassOverlays.kt` + `LauncherViewModel.kt` — ИИ-ассистент (`gemini-3.5-flash-lite` → `gemini-3.5-flash` → `gemini-2.5-flash`), многошаговый диалог (`aiDialogEntries` + `conversationHistory` + `lastDiscussedMovies`), строгий фильтр кино/не-кино (`isMovieOrSeriesIntent` / `isGeneralKnowledgeQuery`), автообнаружение всех установленных кинотеатров (`LAMPA`, `ViewBox`, `HD VideoBox`, `HD VideoBox Alfa`, `LazyMedia`, `NUM`, `CloudStream`, `MEGOGO`, `Tubi`, `Netflix`, `Prime Video`, `OLL.TV`, `Volia TV`, `SmartTube`, `YouTube` и др.), кликабельные D-Pad карточки кинотеатров прямо под выбранным постером и нативные deep-links (`hdvb://`, `cloudstreamsearch://`, TMDB `ACTION_VIEW` для `LAMPA`/`NUM`, `ACTION_SEARCH` с явным `ComponentName` для `MEGOGO`/`ViewBox`, запуск + буфер обмена для `LazyMedia`/`HD VideoBox Alfa`).
+- `AiAssistantManager.kt` + `MovieSearchOverlays.kt` + `GlassOverlays.kt` + `LauncherViewModel.kt` — ИИ-ассистент (`gemini-3.5-flash-lite` → `gemini-3.5-flash` → `gemini-2.5-flash`), многошаговый диалог (`aiDialogEntries` + `conversationHistory` + `lastDiscussedMovies`), строгий фильтр кино/не-кино (`isMovieOrSeriesIntent` / `isGeneralKnowledgeQuery`), автообнаружение всех установленных кинотеатров (`LAMPA`, `ViewBox`, `HD VideoBox`, `HD VideoBox Alfa`, `LazyMedia`, `NUM`, `CloudStream`, `MEGOGO`, `Tubi`, `Netflix`, `Prime Video`, `Max`, `iQIYI`, `OLL.TV`, `Volia TV`, `SmartTube`, `YouTube` и др.), кликабельные D-Pad карточки кинотеатров прямо под выбранным постером и нативные deep-links (`hdvb://`, `cloudstreamsearch://`, TMDB `ACTION_VIEW` для `LAMPA`/`NUM`, `ACTION_SEARCH` с явным `ComponentName` для `MEGOGO`/`ViewBox`, запуск + буфер обмена для `LazyMedia`/`HD VideoBox Alfa`).
 - `LocalWebServer.kt`, `WallpaperAndWeatherManager.kt`, `IptvManager.kt`, `WatchHistoryManager.kt`.
 
 ## Критические правила и решённые проблемы (не сломать!)
