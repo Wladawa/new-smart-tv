@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="source">tmdb</string>
+    <string name="lang">ru</string>
+    <string name="url">http://lampa.mx</string>
+    <boolean name="sync_account" value="false" />
+    <string name="player">net.gtvbox.videoplayer</string>
+</map>
