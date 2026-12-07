@@ -1,7 +1,7 @@
-# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.2)
+# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.2.1)
 
 **Application ID:** `com.example.smarttvtuner`  
-**Текущая версия:** `v1.2` (`versionCode = 3`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`)  
+**Текущая версия:** `v1.2.1` (`versionCode = 4`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`)  
 **Размер release APK (R8 + resource shrinking):** `~4.90 МБ` (снижен с `22.45 МБ`, **-78.2%**)  
 **Стек:** Kotlin (Coroutines, Flow, StateFlow), Jetpack Compose for TV (`androidx.tv.material3`), AndroidX Media3 (`ExoPlayer`), Coil (`RGB_565`), NanoHTTPD, ZXing, `dev.mobile:dadb:1.2.7`.
 
@@ -34,7 +34,7 @@
    - Приоритет быстрой модели: `gemini-3.5-flash-lite` (~1.2 с) → `gemini-3.5-flash` → `gemini-2.5-flash`.
    - Строгое разделение кино-запросов и общих вопросов (`isMovieOrSeriesIntent` / `isGeneralKnowledgeQuery`) — ассистент больше не предлагает фильмы на обычные вопросы.
    - **Многошаговый диалог:** лента `aiDialogEntries` с разделителями и сохранением контекста в `conversationHistory` + память последнего найденного фильма `lastDiscussedMovies`.
-   - **Автообнаружение всех кинотеатров:** `LAMPA`, `ViewBox`, `HD VideoBox`, `HD VideoBox Alfa`, `LazyMedia`, `NUM`, `CloudStream`, `MEGOGO`, `Tubi`, `Netflix`, `Prime Video`, `OLL.TV`, `Volia TV`, `DOCUBAY`, `Media Station X`, `VideoTube`, `SmartTube`, `YouTube`, `Stremio`, `Kodi` и др.
+   - **Автообнаружение всех кинотеатров:** `LAMPA`, `ViewBox`, `HD VideoBox`, `HD VideoBox Alfa`, `LazyMedia`, `NUM`, `CloudStream`, `MEGOGO`, `Tubi`, `Netflix`, `Prime Video`, `Max`, `iQIYI`, `OLL.TV`, `Volia TV`, `DOCUBAY`, `Media Station X`, `VideoTube`, `SmartTube`, `YouTube`, `Stremio`, `Kodi` и др.
    - **Кликабельные карточки `▶` прямо под постером** и проверенные deep-links (`hdvb://`, `cloudstreamsearch://`, `tubitv://`, TMDB `ACTION_VIEW` для `LAMPA`/`NUM`, `ACTION_SEARCH` с явным `ComponentName` для `MEGOGO`/`ViewBox`, запуск на `Dispatchers.Main` + буфер обмена для `LazyMedia`/`HD VideoBox Alfa`).
 5. **`VoiceButtonService.kt` + `MainActivity.kt` + `BootLaunchReceiver.kt`:**
    - Перехват кнопки «Домой» на Google TV / Fire TV без ADB, grace-периоды против сброса тумблера Accessibility на Android 13/14.
