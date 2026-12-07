@@ -1,7 +1,7 @@
-# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.2.1)
+# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.2.2)
 
 **Application ID:** `com.example.smarttvtuner`  
-**Текущая версия:** `v1.2.1` (`versionCode = 4`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`)  
+**Текущая версия:** `v1.2.2` (`versionCode = 5`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`)  
 **Размер release APK (R8 + resource shrinking):** `~4.90 МБ` (снижен с `22.45 МБ`, **-78.2%**)  
 **Стек:** Kotlin (Coroutines, Flow, StateFlow), Jetpack Compose for TV (`androidx.tv.material3`), AndroidX Media3 (`ExoPlayer`), Coil (`RGB_565`), NanoHTTPD, ZXing, `dev.mobile:dadb:1.2.7`.
 
