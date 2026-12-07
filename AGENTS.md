@@ -37,7 +37,7 @@
 
 # SmartTVTuner («New Smart») — Полная база знаний проекта
 - **Application ID:** `com.example.smarttvtuner` (MainActivity: `.MainActivity`, AccessibilityService: `.VoiceButtonService`, Application: `.SmartTvApplication`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`).
-- **Готовый APK:** `release\New_Smart.apk` (`v1.2.1`, `versionCode = 4`, ~4.92 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; поддерживает `keystore.properties` для единого релизного ключа, при его отсутствии подписывается debug-ключом).
+- **Готовый APK:** `release\New_Smart.apk` (`v1.2.2`, `versionCode = 5`, ~4.93 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; поддерживает `keystore.properties` для единого релизного ключа, при его отсутствии подписывается debug-ключом).
 - **Backups:** Локальные ZIP-архивы `app\src` сохраняются в `backups\` после подтверждённых сборок (на Windows использовать `[System.IO.Compression.ZipFile]::CreateFromDirectory`, не `Compress-Archive`).
 
 ## Проверенные устройства
@@ -53,7 +53,7 @@
 ## Ключевые модули
 - `TvPlatformDetector.kt` — автоопределение ОС (`GOOGLE_TV` / `ANDROID_TV` / `FIRE_TV` / `AOSP_TV`), форм-фактора (`SMART_TV_PANEL` / `TV_STICK` / `TV_BOX`) и железа (`LOW_RAM` / `MID_RANGE` / `HIGH_END`) с автоматическим `DeviceTuningProfile` (Coil, обои, постеры, буфер IPTV, AFR, сон, анимации).
 - `SmartTvApplication.kt` — Coil `ImageLoaderFactory` с жёсткими лимитами под класс железа (`RGB_565`, 8–18% RAM, 16–64 МБ диск, `onTrimMemory`).
-- `AdbManager.kt` — локальный ADB (`dev.mobile:dadb:1.2.7`) с жёсткими таймаутами (`runDadbWithTimeout` + закрытие сокета), тихая установка APK строго через бинарный `dadb.push` + `pm install -r -g` + удаление из `/data/local/tmp/` (НИКОГДА не использовать `dadb.install()` — он зависает на Android 9 из-за PTY `cmd package install -S`), нативный `FileProvider` фоллбэк с проверкой `canRequestPackageInstalls()`, автоснятие `appops set ... ACCESS_RESTRICTED_SETTINGS allow` на Android 13/14, и OTA-автообновление `checkSelfUpdateFromGithub()` / `downloadAndInstallSelfUpdate()` из `Wladawa/new-smart-tv/releases/latest`.
+- `AdbManager.kt` — локальный ADB (`dev.mobile:dadb:1.2.7`) с жёсткими таймаутами (`runDadbWithTimeout` + закрытие сокета), тихая установка APK строго через бинарный `dadb.push` + `pm install -r -g` + удаление из `/data/local/tmp/` (НИКОГДА не использовать `dadb.install()` — он зависает на Android 9 из-за PTY `cmd package install -S`), нативный `FileProvider` фоллбэк с проверкой `canRequestPackageInstalls()`, автоснятие `appops set ... ACCESS_RESTRICTED_SETTINGS allow` на Android 13/14, и OTA-автообновление `checkSelfUpdateFromGithub()` / `downloadAndInstallSelfUpdate()` из `Wladawa/new-smart-tv/releases/latest`, плюс автосинхронизация и автоустановка очищенного пресета Lampa `syncLampaPresetFromGithub()` из `Wladawa/new-smart-tv/lampa_backup/`.
 - `VoiceButtonService.kt` + `BootLaunchReceiver.kt` — перехват кнопки «Домой», голосовых кнопок и автозапуск без ADB на Google TV / Fire TV.
 - `AfrManager.kt` + `AfrSettingsOverlay.kt` + `IptvPlayerOverlay.kt` — центр AFR и встроенный Media3 ExoPlayer IPTV с адаптивным буфером и нативным AFR.
 - `LampaRecommendationsManager.kt` + `MediaHistoryShelves.kt` + `ShelvesDrawer.kt` — полка «РЕКОМЕНДАЦИИ LAMPA» (11 жанров, смена кнопкой `◀` на первом постере, TMDB + зеркало `apitmdb.cub.red`), «ИСТОРИЯ» и «ПРОДОЛЖИТЬ ПРОСМОТР», Zero-Recomposition GPU-переключение полок.
