@@ -91,7 +91,8 @@ data class DeviceQuirkProfile(
     val activeQuirkIds: Set<String> = emptySet(),
     val katnissReleaseDelayMs: Long = 280L,
     val disableSetupWraithOnHomePin: Boolean = false,
-    val forceStreamMusicVolumeAdjust: Boolean = false
+    val forceStreamMusicVolumeAdjust: Boolean = false,
+    val interceptBrandedGlobalKeyApps: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -100,6 +101,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH = "xiaomi_gtv11_setupwraith_home_hijack"
     const val QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY = "xiaomi_hyperos_tv_mic_release_delay"
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
+    const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -135,6 +137,14 @@ object DeviceQuirks {
                 DeviceMatcher(deviceExact = "once", maxApi = 29),
                 DeviceMatcher(deviceExact = "oneday", maxApi = 29)
             )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS,
+            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): перехват брендовых кнопок Netflix/Prime/PatchWall через окно, т.к. GlobalKeyReceiver перехватывает их до onKeyEvent",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
+            )
         )
     )
 
@@ -148,7 +158,8 @@ object DeviceQuirks {
             activeQuirkIds = active,
             katnissReleaseDelayMs = if (QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active) 380L else 280L,
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
-            forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active
+            forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
+            interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active
         )
     }
 

@@ -158,12 +158,13 @@ jobs:
               out.write(f"mode={mode}\n")
           PY
 
-      - name: Check OTA release cooldown (max 1 auto-release per 2h for auto-bugs)
+      - name: Check OTA release cooldown (only for automated background crashes, max 1 per 30m)
         id: cooldown
         if: steps.issue.outputs.mode == 'bug_fix'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BYPASS: ${{ github.event.inputs.bypass_cooldown || 'false' }}
+          ISSUE_NUM: ${{ steps.issue.outputs.number }}
         run: |
           python3 - << 'PY'
           import datetime, json, os, subprocess
@@ -173,6 +174,22 @@ jobs:
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                   out.write("blocked=false\n")
               raise SystemExit(0)
+
+          # Живые отчёты пользователей с ТВ (user-bug) и поведенческие аномалии (anomaly)
+          # никогда не откладываются из-за ручных релизов разработчика!
+          try:
+              iss_raw = subprocess.check_output(
+                  ["gh", "issue", "view", os.environ["ISSUE_NUM"], "--json", "labels"],
+                  text=True
+              )
+              iss_labels = [l["name"].lower() for l in (json.loads(iss_raw).get("labels") or [])]
+              if "severity:user-bug" in iss_labels or "cat:user_report" in iss_labels or "severity:anomaly" in iss_labels:
+                  print("User-reported bug or behavioral anomaly — bypassing auto-crash cooldown!")
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                      out.write("blocked=false\n")
+                  raise SystemExit(0)
+          except Exception as e:
+              print("Issue label check skipped:", e)
 
           try:
               raw = subprocess.check_output(
@@ -184,7 +201,7 @@ jobs:
                   ts = datetime.datetime.fromisoformat(items[0]["createdAt"].replace("Z", "+00:00"))
                   age_min = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60.0
                   print(f"Latest release {items[0]['tagName']} age: {age_min:.1f} min")
-                  if age_min < 120:
+                  if age_min < 30:
                       with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                           out.write("blocked=true\n")
                       raise SystemExit(0)

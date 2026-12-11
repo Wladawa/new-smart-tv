@@ -42,6 +42,12 @@ class VoiceButtonService : AccessibilityService() {
         private var keyCaptureListener: ((Int) -> Unit)? = null
 
         @Volatile
+        private var explicitLaunchPkg: String? = null
+
+        @Volatile
+        private var explicitLaunchUntilElapsedMs: Long = 0L
+
+        @Volatile
         private var instanceRef: WeakReference<VoiceButtonService>? = null
 
         fun allowKatnissSpeechTemporarily(durationMs: Long = 15_000L) {
@@ -72,6 +78,15 @@ class VoiceButtonService : AccessibilityService() {
 
         fun setKeyCaptureListener(listener: ((Int) -> Unit)?) {
             keyCaptureListener = listener
+        }
+
+        /**
+         * Помечает намеренный запуск приложения пользователем с плитки New Smart,
+         * чтобы перехватчик брендовых кнопок пульта (Netflix/Prime/PatchWall) не закрывал его.
+         */
+        fun allowExplicitPackageLaunch(packageName: String, durationMs: Long = 8_000L) {
+            explicitLaunchPkg = packageName.trim()
+            explicitLaunchUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
         }
 
         fun performBackAction(): Boolean {
@@ -332,6 +347,44 @@ class VoiceButtonService : AccessibilityService() {
             if (!isHomeOverrideEnabled(this) || isStockBypassActive()) return
             if (pkg == packageName) return
 
+            // Изолированный квирк для Xiaomi TV Stick 4K (MiTV-AYFR0 / soul):
+            // системный GlobalKeyReceiver запускает Netflix/Prime/PatchWall напрямую до onKeyEvent.
+            // Перехватываем их окно как в режиме захвата кнопки, так и при наличии привязки пользователя!
+            if (DeviceQuirks.isQuirkActive(this, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS)) {
+                val brandedKeyCode = RemoteButtonPolicy.keyCodeForBrandedPackage(pkg)
+                if (brandedKeyCode != null) {
+                    val isExplicitLaunch = explicitLaunchPkg == pkg && now < explicitLaunchUntilElapsedMs
+                    val capture = keyCaptureListener
+                    if (capture != null && !isExplicitLaunch) {
+                        if (now - lastRemoteActionElapsedMs >= 500L) {
+                            lastRemoteActionElapsedMs = now
+                            DiagnosticsReporter.recordKeyTrace(brandedKeyCode, "RemoteCapture", "BrandedWindow:$pkg")
+                            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                            val returnIntent = Intent(this, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                )
+                            }
+                            startActivitySafe(returnIntent)
+                            mainHandler.postDelayed({ runCatching { capture.invoke(brandedKeyCode) } }, 220L)
+                        }
+                        return
+                    }
+                    if (!isExplicitLaunch) {
+                        val binding = RemoteButtonManager.getBinding(this, brandedKeyCode)
+                        if (binding != null && now - lastRemoteActionElapsedMs >= 650L) {
+                            lastRemoteActionElapsedMs = now
+                            DiagnosticsReporter.recordKeyTrace(brandedKeyCode, "Global", "BrandedOverride:$pkg->${binding.actionId}")
+                            runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                            mainHandler.postDelayed({ executeRemoteBinding(binding) }, 160L)
+                            return
+                        }
+                    }
+                }
+            }
+
             // Защита 3.5 сек после включения службы в «Спец. возможностях»:
             // даём Google TV Settings спокойно сохранить тумблер без мгновенного переброса на New Smart!
             if (now - serviceConnectedElapsedMs < 3_500L) return
@@ -391,6 +444,7 @@ class VoiceButtonService : AccessibilityService() {
                 val launch = packageManager.getLeanbackLaunchIntentForPackage(pkg)
                     ?: packageManager.getLaunchIntentForPackage(pkg)
                 if (launch != null) {
+                    allowExplicitPackageLaunch(pkg, 8_000L)
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivitySafe(launch)
                     return

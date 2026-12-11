@@ -223,6 +223,9 @@ fun RemoteButtonsOverlay(
                 Spacer(modifier = Modifier.height(6.dp))
                 val quickPresets = remember {
                     listOf(
+                        RemoteButtonPolicy.KEYCODE_BRANDED_NETFLIX to "🎬 Netflix",
+                        RemoteButtonPolicy.KEYCODE_BRANDED_PRIME to "📦 Prime Video",
+                        RemoteButtonPolicy.KEYCODE_BRANDED_PATCHWALL to "📺 PatchWall",
                         170 to "📺 Live TV",
                         183 to "🔴 Красная",
                         184 to "🟢 Зелёная",

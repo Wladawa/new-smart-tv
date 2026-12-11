@@ -27,6 +27,27 @@ object RemoteButtonPolicy {
     const val ACTION_OPEN_SMARTTUBE = "open_smarttube"
     const val ACTION_OPEN_APP_PREFIX = "open_app:"
 
+    // Виртуальные/системные коды брендовых кнопок пульта Xiaomi (GlobalKeyReceiver)
+    const val KEYCODE_BRANDED_NETFLIX = 190       // KEYCODE_BUTTON_3 (com.droidlogic.GlobalKeyReceiver)
+    const val KEYCODE_BRANDED_PRIME = 199         // KEYCODE_BUTTON_12 (partnercustomizer)
+    const val KEYCODE_BRANDED_PATCHWALL = 200     // KEYCODE_BUTTON_13 (partnercustomizer)
+    const val KEYCODE_BRANDED_MI_CHANNEL = 201    // KEYCODE_BUTTON_14 (partnercustomizer)
+
+    /**
+     * Сопоставление пакетов брендовых приложений, которые системный GlobalKeyReceiver на Xiaomi TV Stick 4K
+     * запускает напрямую в обход AccessibilityService.onKeyEvent(), с их кодом кнопки для перехвата и захвата.
+     */
+    val BRANDED_BUTTON_PACKAGES: Map<String, Int> = mapOf(
+        "com.netflix.ninja" to KEYCODE_BRANDED_NETFLIX,
+        "com.amazon.amazonvideo.livingroom" to KEYCODE_BRANDED_PRIME,
+        "com.mitv.tvhome.mitvplus" to KEYCODE_BRANDED_PATCHWALL,
+        "com.mitv.tvhome.michannel" to KEYCODE_BRANDED_MI_CHANNEL
+    )
+
+    fun keyCodeForBrandedPackage(packageName: String): Int? {
+        return BRANDED_BUTTON_PACKAGES[packageName.trim()]
+    }
+
     // Коды ключевых системных кнопок (соответствуют android.view.KeyEvent.KEYCODE_*),
     // которые НИКОГДА нельзя переназначать, чтобы не сломать навигацию с пульта.
     private val PROTECTED_KEYCODES: Set<Int> = setOf(
@@ -76,11 +97,15 @@ object RemoteButtonPolicy {
             186 -> "🔵 Синяя кнопка (186)"
             188 -> "Кнопка пульта #1 (188)"
             189 -> "Кнопка пульта #2 (189)"
-            190 -> "Кнопка пульта #3 (190)"
+            190 -> "🎬 Кнопка Netflix (190)"
             191 -> "Кнопка Netflix / #4 (191)"
             192 -> "Кнопка Prime / #5 (192)"
             193 -> "Кнопка пульта #6 (193)"
             194 -> "Кнопка пульта #7 (194)"
+            199 -> "📦 Кнопка Prime Video (199)"
+            200 -> "📺 Кнопка PatchWall / Mi TV+ (200)"
+            201 -> "📡 Кнопка Mi Channel / Live TV (201)"
+            202 -> "🎯 Кнопка пульта Xiaomi (202)"
             229 -> "Кнопка Последние / Menu (229)"
             258 -> "Кнопка Приложения / PatchWall (258)"
             284 -> "Кнопка Все приложения (284)"

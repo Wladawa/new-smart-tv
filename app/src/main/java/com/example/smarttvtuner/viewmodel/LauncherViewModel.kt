@@ -1542,6 +1542,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val intent = pm.getLeanbackLaunchIntentForPackage(item.packageName)
             ?: pm.getLaunchIntentForPackage(item.packageName)
         if (intent != null) {
+            VoiceButtonService.allowExplicitPackageLaunch(item.packageName, 8_000L)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { appContext.startActivity(intent) }
                 .onFailure { showToast("Не удалось запустить ${item.label}") }
@@ -2870,6 +2871,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val pm = appContext.packageManager
         val intent = pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)
         if (intent != null) {
+            VoiceButtonService.allowExplicitPackageLaunch(pkg, 8_000L)
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { appContext.startActivity(intent) }
                 .onFailure { err ->
