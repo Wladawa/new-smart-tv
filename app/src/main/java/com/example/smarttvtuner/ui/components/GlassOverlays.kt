@@ -72,12 +72,14 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.example.smarttvtuner.RemoteButtonPolicy
+import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.model.ActiveOverlay
 import com.example.smarttvtuner.model.AfrPlayerProfile
 import com.example.smarttvtuner.model.AggregatorInstallItem
 import com.example.smarttvtuner.model.LauncherUiState
 import com.example.smarttvtuner.model.MovieAggregatorApp
 import com.example.smarttvtuner.model.MovieSearchResult
+import com.example.smarttvtuner.model.ShelfType
 import com.example.smarttvtuner.model.TvAppItem
 import com.example.smarttvtuner.model.WatchHistoryItem
 import com.example.smarttvtuner.ui.theme.GlassColors
@@ -92,6 +94,7 @@ fun GlassOverlayHost(
     onDismiss: () -> Unit,
     onToggleFavorite: (ActiveOverlay.CardMenu) -> Unit,
     onMoveCard: (ActiveOverlay.CardMenu, Int) -> Unit,
+    onHideCard: (ActiveOverlay.CardMenu) -> Unit,
     onUninstallCard: (ActiveOverlay.CardMenu) -> Unit,
     onCardVoiceAssistant: (ActiveOverlay.CardMenu) -> Unit,
     onStartVoice: () -> Unit,
@@ -146,6 +149,13 @@ fun GlassOverlayHost(
     onRemoveRemoteBinding: (Int) -> Unit,
     onOpenUsbWithApp: (TvAppItem) -> Unit,
     onOpenAndroidStorageSettings: () -> Unit,
+    onOpenDesktopPersonalization: () -> Unit,
+    onSelectTileSize: (TileSizeMode) -> Unit,
+    onToggleShelfVisibility: (ShelfType) -> Unit,
+    onUnhideApp: (String) -> Unit,
+    onUnhideAllApps: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     onSelectCity: (String) -> Unit,
     onSelectWallpaperMode: (String, String) -> Unit,
     onNextWallpaper: () -> Unit,
@@ -170,6 +180,7 @@ fun GlassOverlayHost(
                 is ActiveOverlay.UserGuide,
                 is ActiveOverlay.AfrSettings,
                 is ActiveOverlay.RemoteButtons,
+                is ActiveOverlay.DesktopPersonalization,
                 is ActiveOverlay.ReportIssue,
                 is ActiveOverlay.DefaultLauncherSetup -> onBackToSettings()
                 else -> onDismiss()
@@ -237,6 +248,7 @@ fun GlassOverlayHost(
                 onToggleFavorite = { onToggleFavorite(overlay) },
                 onMoveLeft = { onMoveCard(overlay, -1) },
                 onMoveRight = { onMoveCard(overlay, 1) },
+                onHideApp = { onHideCard(overlay) },
                 onUninstall = { onUninstallCard(overlay) },
                 onVoiceAssistant = { onCardVoiceAssistant(overlay) },
                 onDismiss = onDismiss
@@ -293,8 +305,13 @@ fun GlassOverlayHost(
                 autoDiagnosticsEnabled = state.autoDiagnosticsEnabled,
                 diagnosticsStatus = state.diagnosticsStatus,
                 remoteBindingsCount = state.remoteBindings.size,
+                personalizationSummary = state.personalization.summaryBadge(),
+                connectivityStatus = state.connectivityStatus,
                 onOpenUserGuide = onOpenUserGuide,
                 onOpenDefaultLauncherSetup = onOpenDefaultLauncherSetup,
+                onOpenDesktopPersonalization = onOpenDesktopPersonalization,
+                onOpenWifiSettings = { onDismiss(); onOpenWifiSettings() },
+                onOpenBluetoothSettings = { onDismiss(); onOpenBluetoothSettings() },
                 onOpenAfrSettings = onOpenAfrSettings,
                 onOpenRemoteButtons = onOpenRemoteButtons,
                 onOpenAndroidSettings = { onDismiss(); onOpenAndroidSettings() },
@@ -359,6 +376,30 @@ fun GlassOverlayHost(
                     onDismiss()
                     onOpenAndroidStorageSettings()
                 },
+                onDismiss = onDismiss
+            )
+
+            is ActiveOverlay.DesktopPersonalization -> DesktopPersonalizationOverlay(
+                config = state.personalization,
+                hiddenApps = state.hiddenApps,
+                connectivity = state.connectivityStatus,
+                onSelectTileSize = onSelectTileSize,
+                onToggleShelf = onToggleShelfVisibility,
+                onUnhideApp = onUnhideApp,
+                onUnhideAll = onUnhideAllApps,
+                onOpenWifi = { onDismiss(); onOpenWifiSettings() },
+                onOpenBluetooth = { onDismiss(); onOpenBluetoothSettings() },
+                onBackToSettings = onBackToSettings,
+                onDismiss = onDismiss
+            )
+
+            is ActiveOverlay.QuickConnectivity -> QuickConnectivityOverlay(
+                connectivity = state.connectivityStatus,
+                personalizationSummary = state.personalization.summaryBadge(),
+                onOpenWifi = onOpenWifiSettings,
+                onOpenBluetooth = onOpenBluetoothSettings,
+                onOpenPersonalization = onOpenDesktopPersonalization,
+                onOpenAndroidSettings = onOpenAndroidSettings,
                 onDismiss = onDismiss
             )
 
@@ -547,6 +588,7 @@ private fun CardMenuOverlay(
     onToggleFavorite: () -> Unit,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
+    onHideApp: () -> Unit,
     onUninstall: () -> Unit,
     onVoiceAssistant: () -> Unit,
     onDismiss: () -> Unit
@@ -574,6 +616,10 @@ private fun CardMenuOverlay(
                 onMoveRight()
             })
         }
+        add("🙈 Скрыть с рабочего стола" to {
+            onDismiss()
+            onHideApp()
+        })
         add("Удалить приложение" to {
             onDismiss()
             onUninstall()
@@ -853,8 +899,13 @@ private fun SettingsOverlay(
     autoDiagnosticsEnabled: Boolean,
     diagnosticsStatus: String?,
     remoteBindingsCount: Int,
+    personalizationSummary: String,
+    connectivityStatus: com.example.smarttvtuner.ConnectivityStatus,
     onOpenUserGuide: () -> Unit,
     onOpenDefaultLauncherSetup: () -> Unit,
+    onOpenDesktopPersonalization: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     onOpenAfrSettings: () -> Unit,
     onOpenRemoteButtons: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
@@ -892,7 +943,10 @@ private fun SettingsOverlay(
             add(homeItem)
         }
         add("🎬 Кино-агрегаторы и плееры" to onOpenAggregatorCatalog)
+        add("🎨 Рабочий стол и полки · $personalizationSummary" to onOpenDesktopPersonalization)
         add("🖼️ Обои и темы · $wallpaperModeLabel" to onOpenWallpaperModes)
+        add("📶 Wi-Fi и сеть · ${connectivityStatus.networkLabel}" to onOpenWifiSettings)
+        add("🔵 Bluetooth (пульты, наушники) · ${connectivityStatus.bluetoothLabel}" to onOpenBluetoothSettings)
         add("🎞️ Автофреймрейт (AFR) · $afrStatusText" to onOpenAfrSettings)
         val remoteLabel = if (remoteBindingsCount > 0) {
             "🎮 Кнопки пульта · настроено $remoteBindingsCount"

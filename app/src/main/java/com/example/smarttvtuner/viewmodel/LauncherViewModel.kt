@@ -17,13 +17,19 @@ import com.example.smarttvtuner.AdbManager
 import com.example.smarttvtuner.AfrManager
 import com.example.smarttvtuner.AiAssistantManager
 import com.example.smarttvtuner.ApkInstallOutcome
+import com.example.smarttvtuner.ConnectivityStatus
+import com.example.smarttvtuner.DesktopPersonalizationConfig
+import com.example.smarttvtuner.DesktopPersonalizationPolicy
+import com.example.smarttvtuner.DesktopPersonalizationStore
 import com.example.smarttvtuner.DiagnosticsReporter
 import com.example.smarttvtuner.IptvEpgManager
 import com.example.smarttvtuner.IptvManager
 import com.example.smarttvtuner.LampaRecommendationsManager
 import com.example.smarttvtuner.LocalWebServer
+import com.example.smarttvtuner.QuickConnectivityHelper
 import com.example.smarttvtuner.RemoteButtonManager
 import com.example.smarttvtuner.RemoteButtonPolicy
+import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.TvOsKind
 import com.example.smarttvtuner.TvPlatformDetector
 import com.example.smarttvtuner.VoiceButtonService
@@ -123,7 +129,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appVersionName = adbManager.getInstalledVersionName(),
             autoDiagnosticsEnabled = DiagnosticsReporter.isAutoReportEnabled(appContext),
             diagnosticsStatus = DiagnosticsReporter.getLastUploadStatus(appContext).ifBlank { null },
-            remoteBindings = RemoteButtonManager.getAllBindings(appContext)
+            remoteBindings = RemoteButtonManager.getAllBindings(appContext),
+            personalization = DesktopPersonalizationStore.load(appContext),
+            connectivityStatus = QuickConnectivityHelper.queryStatus(appContext)
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -185,11 +193,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             delay(1_100L)
-            loadLampaRecommendations(
-                genreId = lampaRecsManager.getLastSelectedGenreId(),
-                forceRefresh = false,
-                prefetchNext = false
-            )
+            if (_uiState.value.personalization.showRecommendationsShelf) {
+                loadLampaRecommendations(
+                    genreId = lampaRecsManager.getLastSelectedGenreId(),
+                    forceRefresh = false,
+                    prefetchNext = false
+                )
+            }
         }
         viewModelScope.launch {
             delay(3_500L)
@@ -365,15 +375,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setDrawerExpanded(expanded: Boolean) {
         onUserInteraction()
         if (_uiState.value.isDrawerExpanded == expanded) return
+        val firstLower = _uiState.value.personalization.firstLowerShelf()
         _uiState.update {
             it.copy(
                 isDrawerExpanded = expanded,
                 focusTargetEvent = FocusTargetEvent(
-                    shelf = if (expanded) ShelfType.RECOMMENDATIONS else ShelfType.FAVORITES
+                    shelf = if (expanded) firstLower else ShelfType.FAVORITES
                 )
             )
         }
-        if (expanded) {
+        if (expanded && _uiState.value.personalization.showRecommendationsShelf) {
             // При раскрытии шторки подгружаем рекомендации (если пусто) и тихо кэшируем следующие 2 жанра
             val state = _uiState.value
             if (state.lampaRecommendations.isEmpty() && !state.lampaRecsLoading) {
@@ -465,10 +476,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         onUserInteraction()
         VoiceButtonService.setKeyCaptureListener(null)
         val launcherState = queryDefaultLauncherState()
+        val connStatus = QuickConnectivityHelper.queryStatus(appContext)
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.Settings,
                 defaultLauncherState = launcherState,
+                connectivityStatus = connStatus,
                 wallpaperMode = envManager.getWallpaperMode(),
                 wallpaperModeLabel = envManager.getWallpaperModeLabel(),
                 sleepTimeoutMin = loadSleepTimeoutMin(),
@@ -970,6 +983,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun onLauncherResumed() {
         refreshDefaultLauncherState()
         refreshUsbDrives()
+        refreshConnectivityStatus()
         adbManager.tryResumePendingSystemInstall()?.let { (_, msg) ->
             pendingAppListRefreshAfterInstall = true
             showToast(msg)
@@ -1469,18 +1483,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun bindShelves(focusShelf: ShelfType? = null, focusPackage: String? = null) {
-        val favPkgs = getFavoritePackagesList()
-        val byPkg = allInstalledApps.associateBy { it.packageName }
-        val favList = favPkgs.mapNotNull { byPkg[it] }
+        val personalization = _uiState.value.personalization
+        val hiddenSet = personalization.hiddenPackages
+        val visibleInstalled = DesktopPersonalizationPolicy.filterVisibleApps(
+            apps = allInstalledApps,
+            hiddenPackages = hiddenSet,
+            packageSelector = { it.packageName }
+        )
+        val hiddenList = allInstalledApps.filter { it.packageName in hiddenSet }
 
-        val rawMedia = allInstalledApps.filter {
+        val favPkgs = getFavoritePackagesList()
+        val byPkg = visibleInstalled.associateBy { it.packageName }
+        val favList = favPkgs.mapNotNull { byPkg[it] }.ifEmpty { visibleInstalled.take(6) }
+
+        val rawMedia = visibleInstalled.filter {
             val p = it.packageName.lowercase()
             val l = it.label.lowercase()
             p.contains("lampa") || p.contains("youtube") || p.contains("smarttube") ||
                 p.contains("kodi") || p.contains("nova") || p.contains("vlc") ||
                 p.contains("iptv") || p.contains("televizo") || p.contains("ott") ||
                 p.contains("spotify") || l.contains("tv") || l.contains("кино")
-        }.ifEmpty { allInstalledApps }
+        }.ifEmpty { visibleInstalled }
 
         val mediaList = applyCustomOrder(rawMedia, "media_order").let { ordered ->
             val savedOrder = prefs.getString("media_order", "").orEmpty()
@@ -1491,13 +1514,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 ordered
             }
         }
-        val allList = applyCustomOrder(allInstalledApps, "all_apps_order")
+        val allList = applyCustomOrder(visibleInstalled, "all_apps_order")
 
         _uiState.update { state ->
             state.copy(
                 favorites = favList,
                 mediaApps = mediaList,
                 allApps = allList,
+                hiddenApps = hiddenList,
                 focusTargetEvent = focusShelf?.let {
                     FocusTargetEvent(shelf = it, packageName = focusPackage)
                 } ?: state.focusTargetEvent
@@ -2559,7 +2583,141 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return true
         }
 
+        // 8. Этап 5: Персонализация рабочего стола, полок, Wi-Fi и Bluetooth голосом
+        if (cleanQuery.contains("персонализ") || cleanQuery.contains("размер плит") ||
+            cleanQuery.contains("скрыт") && cleanQuery.contains("прилож") ||
+            (cleanQuery.contains("настро") && cleanQuery.contains("полк"))
+        ) {
+            replyAndSpeak("Открываю настройки рабочего стола, плиток и полок.", dismissAfter = false)
+            openDesktopPersonalization()
+            return true
+        }
+        if (cleanQuery.contains("wi fi") || cleanQuery.contains("wifi") || cleanQuery.contains("вай фай") || cleanQuery.contains("вайфай")) {
+            replyAndSpeak("Открываю настройки Wi-Fi.", dismissAfter = true)
+            openWifiSettings()
+            return true
+        }
+        if (cleanQuery.contains("bluetooth") || cleanQuery.contains("блютуз") || cleanQuery.contains("блютус") || cleanQuery.contains("пульт") && cleanQuery.contains("подключ")) {
+            replyAndSpeak("Открываю настройки Bluetooth и пультов.", dismissAfter = true)
+            openBluetoothSettings()
+            return true
+        }
+
         return false
+    }
+
+    // ==================== ЭТАП 5: ПЕРСОНАЛИЗАЦИЯ РАБОЧЕГО СТОЛА, ПОЛОК И WI-FI / BLUETOOTH ====================
+
+    fun refreshConnectivityStatus() {
+        val status = QuickConnectivityHelper.queryStatus(appContext)
+        _uiState.update { it.copy(connectivityStatus = status) }
+    }
+
+    fun openQuickConnectivity() {
+        onUserInteraction()
+        val status = QuickConnectivityHelper.queryStatus(appContext)
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.QuickConnectivity,
+                connectivityStatus = status
+            )
+        }
+    }
+
+    fun openDesktopPersonalization() {
+        onUserInteraction()
+        val status = QuickConnectivityHelper.queryStatus(appContext)
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.DesktopPersonalization,
+                connectivityStatus = status
+            )
+        }
+    }
+
+    fun setTileSizeMode(mode: TileSizeMode) {
+        onUserInteraction()
+        val updated = _uiState.value.personalization.copy(tileSizeMode = mode)
+        DesktopPersonalizationStore.save(appContext, updated)
+        _uiState.update { it.copy(personalization = updated) }
+        showToast("Размер плиток: ${mode.label}")
+    }
+
+    fun toggleShelfVisibility(shelf: ShelfType) {
+        onUserInteraction()
+        val current = _uiState.value.personalization
+        val updated = when (shelf) {
+            ShelfType.RECOMMENDATIONS -> current.copy(showRecommendationsShelf = !current.showRecommendationsShelf)
+            ShelfType.HISTORY -> current.copy(showHistoryShelf = !current.showHistoryShelf)
+            ShelfType.CONTINUE_WATCHING -> current.copy(showContinueWatchingShelf = !current.showContinueWatchingShelf)
+            ShelfType.MEDIA -> current.copy(showMediaShelf = !current.showMediaShelf)
+            else -> return
+        }
+        DesktopPersonalizationStore.save(appContext, updated)
+        _uiState.update { it.copy(personalization = updated) }
+        if (shelf == ShelfType.RECOMMENDATIONS && updated.showRecommendationsShelf && _uiState.value.lampaRecommendations.isEmpty()) {
+            loadLampaRecommendations(_uiState.value.lampaSelectedGenreId, forceRefresh = false, prefetchNext = false)
+        }
+        val (title, enabled) = when (shelf) {
+            ShelfType.RECOMMENDATIONS -> "Рекомендации LAMPA" to updated.showRecommendationsShelf
+            ShelfType.HISTORY -> "История просмотров" to updated.showHistoryShelf
+            ShelfType.CONTINUE_WATCHING -> "Продолжить просмотр" to updated.showContinueWatchingShelf
+            ShelfType.MEDIA -> "Медиа и кинотеатры" to updated.showMediaShelf
+            else -> "" to true
+        }
+        showToast(if (enabled) "Полка «$title» включена" else "Полка «$title» скрыта")
+    }
+
+    fun hideAppFromDesktop(item: TvAppItem, fromShelf: ShelfType) {
+        onUserInteraction()
+        val current = _uiState.value.personalization
+        val allPkgs = allInstalledApps.map { it.packageName }
+        if (!DesktopPersonalizationPolicy.canHidePackage(item.packageName, allPkgs, current.hiddenPackages)) {
+            showToast("Нельзя скрыть последнее приложение на экране")
+            return
+        }
+        val updated = current.copy(hiddenPackages = current.hiddenPackages + item.packageName)
+        DesktopPersonalizationStore.save(appContext, updated)
+        _uiState.update { it.copy(personalization = updated) }
+        bindShelves(focusShelf = fromShelf)
+        showToast("🙈 Скрыто: ${item.label}. Вернуть можно в Настройки → Рабочий стол и полки")
+    }
+
+    fun unhideAppOnDesktop(packageName: String) {
+        onUserInteraction()
+        val current = _uiState.value.personalization
+        if (packageName !in current.hiddenPackages) return
+        val updated = current.copy(hiddenPackages = current.hiddenPackages - packageName)
+        DesktopPersonalizationStore.save(appContext, updated)
+        val label = allInstalledApps.firstOrNull { it.packageName == packageName }?.label ?: packageName
+        _uiState.update { it.copy(personalization = updated) }
+        bindShelves()
+        showToast("👁️ Возвращено на экран: $label")
+    }
+
+    fun unhideAllAppsOnDesktop() {
+        onUserInteraction()
+        val current = _uiState.value.personalization
+        if (current.hiddenPackages.isEmpty()) return
+        val updated = current.copy(hiddenPackages = emptySet())
+        DesktopPersonalizationStore.save(appContext, updated)
+        _uiState.update { it.copy(personalization = updated) }
+        bindShelves()
+        showToast("👁️ Все скрытые приложения возвращены на главный экран")
+    }
+
+    fun openWifiSettings() {
+        onUserInteraction()
+        if (!QuickConnectivityHelper.openWifiSettings(appContext)) {
+            showToast("Не удалось открыть настройки Wi-Fi")
+        }
+    }
+
+    fun openBluetoothSettings() {
+        onUserInteraction()
+        if (!QuickConnectivityHelper.openBluetoothSettings(appContext)) {
+            showToast("Не удалось открыть настройки Bluetooth")
+        }
     }
 
     // ==================== ЭТАП 3: ПЕРЕНАЗНАЧЕНИЕ КНОПОК ПУЛЬТА И USB-МОНИТОР ====================
@@ -2787,6 +2945,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             root.put("iptvCustomPlaylistUrl", iptvManager.getCustomPlaylistUrl())
             root.put("iptvFavorites", org.json.JSONArray(iptvManager.exportFavoritesRawJson()))
             root.put("remoteButtonBindings", RemoteButtonManager.exportRaw(appContext))
+            root.put("desktopPersonalization", _uiState.value.personalization.toJson())
 
             val afrObj = org.json.JSONObject().apply {
                 put("enabled", afrManager.isEnabled())
@@ -2851,6 +3010,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             if (root.has("remoteButtonBindings")) {
                 RemoteButtonManager.importRaw(appContext, root.optString("remoteButtonBindings", ""))
+            }
+            root.optJSONObject("desktopPersonalization")?.let { persObj ->
+                val loadedPers = DesktopPersonalizationConfig.fromJson(persObj)
+                DesktopPersonalizationStore.save(appContext, loadedPers)
+                _uiState.update { it.copy(personalization = loadedPers) }
             }
             root.optJSONObject("afr")?.let { afr ->
                 if (afr.has("enabled")) afrManager.setEnabled(afr.optBoolean("enabled", true))

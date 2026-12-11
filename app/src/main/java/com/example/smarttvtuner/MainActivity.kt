@@ -199,6 +199,9 @@ class MainActivity : ComponentActivity() {
                     onMoveCard = { menu, delta ->
                         viewModel.moveItemOnShelf(menu.shelf, menu.position, delta)
                     },
+                    onHideCard = { menu ->
+                        viewModel.hideAppFromDesktop(menu.item, menu.shelf)
+                    },
                     onUninstallCard = { menu ->
                         viewModel.uninstallApp(menu.item)
                     },
@@ -241,6 +244,14 @@ class MainActivity : ComponentActivity() {
                     onOpenUsbStorage = viewModel::openUsbStorageOverlay,
                     onOpenUsbWithApp = viewModel::openUsbInApp,
                     onOpenAndroidStorageSettings = viewModel::openAndroidStorageSettings,
+                    onOpenQuickConnectivity = viewModel::openQuickConnectivity,
+                    onOpenDesktopPersonalization = viewModel::openDesktopPersonalization,
+                    onSelectTileSize = viewModel::setTileSizeMode,
+                    onToggleShelfVisibility = viewModel::toggleShelfVisibility,
+                    onUnhideApp = viewModel::unhideAppOnDesktop,
+                    onUnhideAllApps = viewModel::unhideAllAppsOnDesktop,
+                    onOpenWifiSettings = viewModel::openWifiSettings,
+                    onOpenBluetoothSettings = viewModel::openBluetoothSettings,
                     onSelectCity = viewModel::saveWeatherCity,
                     onSelectWallpaperMode = viewModel::setWallpaperMode,
                     onSetSleepTimeout = viewModel::setSleepTimeoutMin,
@@ -326,6 +337,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun readableOverlayName(overlay: ActiveOverlay): String = when (overlay) {
+        is ActiveOverlay.None -> "Home"
+        is ActiveOverlay.CardMenu -> "CardMenu"
+        is ActiveOverlay.AiAssistant -> "AiAssistant"
+        is ActiveOverlay.MovieSourcePicker -> "MovieSourcePicker"
+        is ActiveOverlay.MediaItemMenu -> "MediaItemMenu"
+        is ActiveOverlay.Settings -> "Settings"
+        is ActiveOverlay.DefaultLauncherSetup -> "DefaultLauncherSetup"
+        is ActiveOverlay.AfrSettings -> "AfrSettings"
+        is ActiveOverlay.RemoteButtons -> "RemoteButtons"
+        is ActiveOverlay.UsbStorage -> "UsbStorage"
+        is ActiveOverlay.DesktopPersonalization -> "DesktopPersonalization"
+        is ActiveOverlay.QuickConnectivity -> "QuickConnectivity"
+        is ActiveOverlay.ReportIssue -> "ReportIssue"
+        is ActiveOverlay.UserGuide -> "UserGuide"
+        is ActiveOverlay.SleepSettings -> "SleepSettings"
+        is ActiveOverlay.AggregatorCatalog -> "AggregatorCatalog"
+        is ActiveOverlay.CityPicker -> "CityPicker"
+        is ActiveOverlay.WallpaperMode -> "WallpaperMode"
+        is ActiveOverlay.IptvPlayer -> "IptvPlayer"
+        is ActiveOverlay.QrKeys -> "QrKeys"
+    }
+
     @SuppressLint("GestureBackNavigation")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         viewModel.onUserInteraction()
@@ -335,7 +369,7 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT
             )
         ) {
-            val screenName = viewModel.uiState.value.activeOverlay::class.simpleName ?: "Home"
+            val screenName = readableOverlayName(viewModel.uiState.value.activeOverlay)
             DiagnosticsReporter.recordKeyTrace(event.keyCode, screenName, "MainActivity.dispatchKeyEvent")
         }
         when (event.keyCode) {

@@ -70,6 +70,7 @@ fun LauncherTopBar(
     weatherCity: String,
     weatherConditionTag: String,
     usbDrivesCount: Int,
+    isNetworkOnline: Boolean,
     topBarEntryFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester,
     onWeatherClick: () -> Unit,
@@ -78,6 +79,7 @@ fun LauncherTopBar(
     onNextWallpaper: () -> Unit,
     onOpenWallpaperModes: () -> Unit,
     onAiClick: () -> Unit,
+    onConnectivityClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onSleepClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -171,6 +173,10 @@ fun LauncherTopBar(
                 onLongClick = onOpenWallpaperModes
             )
             TopBarActionIcon(iconKey = "ai", onClick = onAiClick)
+            TopBarActionIcon(
+                iconKey = if (isNetworkOnline) "wifi" else "wifi_off",
+                onClick = onConnectivityClick
+            )
             TopBarActionIcon(iconKey = "settings", onClick = onSettingsClick)
             TopBarActionIcon(iconKey = "sleep", onClick = onSleepClick)
             GlowingClock(modifier = Modifier.padding(start = 10.dp, end = 4.dp))

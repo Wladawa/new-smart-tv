@@ -282,6 +282,8 @@ sealed interface ActiveOverlay {
     data object AfrSettings : ActiveOverlay
     data object RemoteButtons : ActiveOverlay
     data object UsbStorage : ActiveOverlay
+    data object DesktopPersonalization : ActiveOverlay
+    data object QuickConnectivity : ActiveOverlay
     data object ReportIssue : ActiveOverlay
     data object UserGuide : ActiveOverlay
     data object SleepSettings : ActiveOverlay
@@ -338,7 +340,7 @@ data class LauncherUiState(
     val iptvCustomPlaylistUrl: String = "",
     val afrState: AfrConfigState = AfrConfigState(),
     val defaultLauncherState: DefaultLauncherState = DefaultLauncherState(),
-    val appVersionName: String = "1.6.0",
+    val appVersionName: String = "1.7.0",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,
@@ -350,6 +352,9 @@ data class LauncherUiState(
     val capturedRemoteKeyCode: Int? = null,
     val usbDrives: List<com.example.smarttvtuner.system.UsbDriveInfo> = emptyList(),
     val usbApps: List<TvAppItem> = emptyList(),
+    val personalization: com.example.smarttvtuner.DesktopPersonalizationConfig = com.example.smarttvtuner.DesktopPersonalizationConfig(),
+    val hiddenApps: List<TvAppItem> = emptyList(),
+    val connectivityStatus: com.example.smarttvtuner.ConnectivityStatus = com.example.smarttvtuner.ConnectivityStatus(),
     val isListening: Boolean = false,
     val cardVoiceContext: CardVoiceContext? = null,
     val toastMessage: String? = null,

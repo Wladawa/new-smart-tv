@@ -53,6 +53,8 @@ fun TopBarVectorIcon(
             "iptv" -> drawModernIptvIcon(cx, cy, s)
             "wallpaper" -> drawModernWallpaperIcon(cx, cy, s)
             "ai" -> drawModernAiIcon(cx, cy, s)
+            "wifi" -> drawModernWifiIcon(cx, cy, s, connected = true)
+            "wifi_off" -> drawModernWifiIcon(cx, cy, s, connected = false)
             "settings" -> drawModernSettingsIcon(cx, cy, s)
             "sleep" -> drawModernSleepIcon(cx, cy, s)
         }
@@ -269,6 +271,42 @@ private fun DrawScope.drawModernAiIcon(cx: Float, cy: Float, s: Float) {
     // Маленькая бирюзовая искорка снизу справа
     val miniSpark = buildFourPointStar(cx + s * 0.25f, cy + s * 0.24f, s * 0.085f, s * 0.03f)
     drawPath(path = miniSpark, color = Color(0xFF67E8F9))
+}
+
+private fun DrawScope.drawModernWifiIcon(cx: Float, cy: Float, s: Float, connected: Boolean) {
+    val strokeW = maxOf(2.2f, s * 0.08f)
+    val baseY = cy + s * 0.24f
+    val arcColorOuter = if (connected) Color(0xFF7DD3FC) else Color(0xAA94A3B8)
+    val arcColorInner = if (connected) Color.White else Color(0xCCFCD34D)
+
+    val radii = listOf(s * 0.42f, s * 0.28f, s * 0.15f)
+    radii.forEachIndexed { idx, r ->
+        drawArc(
+            color = if (idx == 0) arcColorOuter else arcColorInner,
+            startAngle = 225f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(cx - r, baseY - r),
+            size = Size(r * 2f, r * 2f),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+    }
+
+    drawCircle(
+        color = if (connected) Color.White else Color(0xFFFCD34D),
+        radius = s * 0.055f,
+        center = Offset(cx, baseY)
+    )
+
+    if (!connected) {
+        drawLine(
+            color = Color(0xFFF87171),
+            start = Offset(cx - s * 0.28f, cy - s * 0.28f),
+            end = Offset(cx + s * 0.28f, cy + s * 0.28f),
+            strokeWidth = strokeW * 0.95f,
+            cap = StrokeCap.Round
+        )
+    }
 }
 
 private fun DrawScope.drawModernSettingsIcon(cx: Float, cy: Float, s: Float) {

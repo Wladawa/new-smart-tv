@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
+import com.example.smarttvtuner.DesktopPersonalizationConfig
 import com.example.smarttvtuner.model.FocusTargetEvent
 import com.example.smarttvtuner.model.LampaGenreTab
 import com.example.smarttvtuner.model.MovieSearchResult
@@ -76,6 +77,7 @@ fun ShelvesDrawer(
     continueWatching: List<WatchHistoryItem>,
     mediaApps: List<TvAppItem>,
     allApps: List<TvAppItem>,
+    personalization: DesktopPersonalizationConfig = DesktopPersonalizationConfig(),
     isExpanded: Boolean,
     focusTargetEvent: FocusTargetEvent?,
     favoritesFocusRequester: FocusRequester,
@@ -125,15 +127,28 @@ fun ShelvesDrawer(
     var lowerViewportHeightPx by remember { mutableIntStateOf(0) }
     var lowerContentHeightPx by remember { mutableIntStateOf(0) }
 
-    var activeLowerShelf by remember { mutableStateOf(ShelfType.RECOMMENDATIONS) }
+    val visibleLowerShelves = remember(personalization) { personalization.visibleLowerShelves() }
+    val firstLowerShelf = visibleLowerShelves.first()
+
+    fun requesterForShelf(shelf: ShelfType): FocusRequester = when (shelf) {
+        ShelfType.RECOMMENDATIONS -> recsFocusRequester
+        ShelfType.HISTORY -> historyFocusRequester
+        ShelfType.CONTINUE_WATCHING -> continueFocusRequester
+        ShelfType.MEDIA -> mediaFocusRequester
+        ShelfType.ALL -> allAppsFocusRequester
+        ShelfType.FAVORITES -> favoritesFocusRequester
+    }
+
+    var activeLowerShelf by remember { mutableStateOf(firstLowerShelf) }
     var genreSwitchTick by remember { mutableIntStateOf(0) }
 
     val maxLowerOffsetPx = (lowerContentHeightPx - lowerViewportHeightPx).coerceAtLeast(0)
     val targetLowerOffsetPx = when (activeLowerShelf) {
-        ShelfType.RECOMMENDATIONS, ShelfType.FAVORITES -> recsSectionY
-        ShelfType.HISTORY -> historySectionY
-        ShelfType.CONTINUE_WATCHING -> continueSectionY
-        ShelfType.MEDIA -> mediaSectionY
+        ShelfType.FAVORITES -> 0
+        ShelfType.RECOMMENDATIONS -> if (personalization.showRecommendationsShelf) recsSectionY else 0
+        ShelfType.HISTORY -> if (personalization.showHistoryShelf) historySectionY else 0
+        ShelfType.CONTINUE_WATCHING -> if (personalization.showContinueWatchingShelf) continueSectionY else 0
+        ShelfType.MEDIA -> if (personalization.showMediaShelf) mediaSectionY else 0
         ShelfType.ALL -> allSectionY.coerceAtLeast(maxLowerOffsetPx)
     }.coerceIn(0, maxLowerOffsetPx)
 
@@ -176,10 +191,10 @@ fun ShelvesDrawer(
         onCycleLampaGenreLeft()
     }
 
-    // Сброс активной нижней полки при сворачивании шторки
-    LaunchedEffect(isExpanded) {
-        if (!isExpanded) {
-            activeLowerShelf = ShelfType.RECOMMENDATIONS
+    // Сброс активной нижней полки при сворачивании шторки или скрытии текущей полки
+    LaunchedEffect(isExpanded, firstLowerShelf, visibleLowerShelves) {
+        if (!isExpanded || activeLowerShelf !in visibleLowerShelves) {
+            activeLowerShelf = firstLowerShelf
         }
     }
 
@@ -345,20 +360,21 @@ fun ShelvesDrawer(
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
         // 1. Закреплённая полка «ИЗБРАННОЕ»
+        val favRowHeight = (personalization.tileSizeMode.favHeightDp + 30).dp
         LazyRow(
             state = favListState,
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(142.dp)
+                .height(favRowHeight)
                 .focusRequester(favoritesFocusRequester)
                 .focusRestorer()
                 .focusGroup()
                 .focusProperties {
                     up = topBarFocusRequester
                     if (isExpanded) {
-                        down = recsFocusRequester
+                        down = requesterForShelf(firstLowerShelf)
                     }
                 }
                 .onPreviewKeyEvent { keyEvent ->
@@ -383,11 +399,12 @@ fun ShelvesDrawer(
                 AppTileCard(
                     item = item,
                     isCompact = false,
+                    tileSizeMode = personalization.tileSizeMode,
                     onClick = { onAppClick(item) },
                     onLongClick = { onAppLongClick(item, ShelfType.FAVORITES, index) },
                     onFocused = {
                         if (isExpanded) {
-                            activeLowerShelf = ShelfType.RECOMMENDATIONS
+                            activeLowerShelf = firstLowerShelf
                         }
                     },
                     modifier = Modifier.focusRequester(itemRequester)
@@ -419,317 +436,386 @@ fun ShelvesDrawer(
                         .graphicsLayer { translationY = -animatedLowerOffsetState.value }
                 ) {
                     // --- ПОЛКА 2: РЕКОМЕНДАЦИИ LAMPA (сразу под ИЗБРАННОЕ, смена жанра кнопкой ◀) ---
-                    val activeGenreIdx = lampaGenres.indexOfFirst { it.id == lampaSelectedGenreId }.coerceAtLeast(0)
-                    val activeGenre = lampaGenres.getOrNull(activeGenreIdx)
-                    val nextGenre1 = if (lampaGenres.size > 1) lampaGenres[(activeGenreIdx + 1) % lampaGenres.size] else null
-                    val nextGenre2 = if (lampaGenres.size > 2) lampaGenres[(activeGenreIdx + 2) % lampaGenres.size] else null
+                    if (personalization.showRecommendationsShelf) {
+                        val recsNextShelf = personalization.nextLowerShelf(ShelfType.RECOMMENDATIONS)
+                        val activeGenreIdx = lampaGenres.indexOfFirst { it.id == lampaSelectedGenreId }.coerceAtLeast(0)
+                        val activeGenre = lampaGenres.getOrNull(activeGenreIdx)
+                        val nextGenre1 = if (lampaGenres.size > 1) lampaGenres[(activeGenreIdx + 1) % lampaGenres.size] else null
+                        val nextGenre2 = if (lampaGenres.size > 2) lampaGenres[(activeGenreIdx + 2) % lampaGenres.size] else null
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                recsSectionY = coords.positionInParent().y.toInt()
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 6.dp, end = 8.dp, top = 2.dp, bottom = 4.dp)
-                        ) {
-                            Text(
-                                text = "РЕКОМЕНДАЦИИ LAMPA",
-                                style = shelfTitleStyle
-                            )
-                            if (activeGenre != null) {
-                                val genrePillShape = RoundedCornerShape(8.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(genrePillShape)
-                                        .background(Color(0x550EA5E9))
-                                        .border(1.dp, Color(0xCC38BDF8), genrePillShape)
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "◀ ${activeGenre.emoji} ${activeGenre.label}",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
+                                .onGloballyPositioned { coords ->
+                                    recsSectionY = coords.positionInParent().y.toInt()
                                 }
-                            }
-                            if (nextGenre1 != null) {
-                                val preview = buildString {
-                                    append("${nextGenre1.emoji} ${nextGenre1.label}")
-                                    if (nextGenre2 != null) {
-                                        append("  ·  ${nextGenre2.emoji} ${nextGenre2.label}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 6.dp, end = 8.dp, top = 2.dp, bottom = 4.dp)
+                            ) {
+                                Text(
+                                    text = "РЕКОМЕНДАЦИИ LAMPA",
+                                    style = shelfTitleStyle
+                                )
+                                if (activeGenre != null) {
+                                    val genrePillShape = RoundedCornerShape(8.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(genrePillShape)
+                                            .background(Color(0x550EA5E9))
+                                            .border(1.dp, Color(0xCC38BDF8), genrePillShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "◀ ${activeGenre.emoji} ${activeGenre.label}",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
+                                }
+                                if (nextGenre1 != null) {
+                                    val preview = buildString {
+                                        append("${nextGenre1.emoji} ${nextGenre1.label}")
+                                        if (nextGenre2 != null) {
+                                            append("  ·  ${nextGenre2.emoji} ${nextGenre2.label}")
+                                        }
+                                    }
+                                    Text(
+                                        text = preview,
+                                        color = Color(0xB3CBD5E1),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                                 Text(
-                                    text = preview,
-                                    color = Color(0xB3CBD5E1),
+                                    text = "◀ сменить жанр",
+                                    color = Color(0xFF7DD3FC),
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
-                            Text(
-                                text = "◀ сменить жанр",
-                                color = Color(0xFF7DD3FC),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
 
-                        LazyRow(
-                            state = recsListState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(174.dp)
-                                .focusRequester(recsFocusRequester)
-                                .focusRestorer()
-                                .focusGroup()
-                                .focusProperties {
-                                    down = historyFocusRequester
-                                }
-                                .onPreviewKeyEvent { keyEvent ->
-                                    if (
-                                        keyEvent.type == KeyEventType.KeyDown &&
-                                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
-                                    ) {
-                                        onExpandChange(false)
-                                        true
-                                    } else {
-                                        false
+                            LazyRow(
+                                state = recsListState,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(174.dp)
+                                    .focusRequester(recsFocusRequester)
+                                    .focusRestorer()
+                                    .focusGroup()
+                                    .focusProperties {
+                                        if (recsNextShelf != null) {
+                                            down = requesterForShelf(recsNextShelf)
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (
+                                            keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+                                        ) {
+                                            onExpandChange(false)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            ) {
+                                if (lampaRecommendations.isEmpty()) {
+                                    item(key = "empty_lampa_recs", contentType = "empty_shelf_card") {
+                                        val genreName = activeGenre?.let { "${it.emoji} ${it.label}" } ?: "LAMPA"
+                                        EmptyMediaShelfCard(
+                                            title = if (lampaRecsLoading) "⏳ Загрузка «$genreName»..." else "🎬 Рекомендации «$genreName»",
+                                            subtitle = "Нажмите ◀ на пульте, чтобы переключить жанр, или OK для поиска кино",
+                                            onClick = { triggerGenreCycleLeft() },
+                                            onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
+                                            modifier = Modifier
+                                                .focusRequester(emptyRecsRequester)
+                                                .onPreviewKeyEvent { keyEvent ->
+                                                    if (
+                                                        keyEvent.type == KeyEventType.KeyDown &&
+                                                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                                                    ) {
+                                                        triggerGenreCycleLeft()
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                }
+                                        )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = lampaRecommendations,
+                                        key = { _, movie -> "rec_${lampaSelectedGenreId}_${movie.mediaType}_${movie.tmdbId}" },
+                                        contentType = { _, _ -> "lampa_rec_poster" }
+                                    ) { index, movie ->
+                                        val itemKey = "rec_${lampaSelectedGenreId}_${movie.mediaType}_${movie.tmdbId}"
+                                        val req = recsItemRequesters.getOrPut(itemKey) { FocusRequester() }
+                                        LampaRecommendationPosterCard(
+                                            movie = movie,
+                                            isFirstInRow = index == 0,
+                                            onClick = { onLampaRecClick(movie) },
+                                            onLongClick = { onLampaRecLongClick(movie) },
+                                            onLeftAtFirstItem = { triggerGenreCycleLeft() },
+                                            onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
+                                            modifier = Modifier.focusRequester(req)
+                                        )
                                     }
                                 }
-                        ) {
-                            if (lampaRecommendations.isEmpty()) {
-                                item(key = "empty_lampa_recs", contentType = "empty_shelf_card") {
-                                    val genreName = activeGenre?.let { "${it.emoji} ${it.label}" } ?: "LAMPA"
-                                    EmptyMediaShelfCard(
-                                        title = if (lampaRecsLoading) "⏳ Загрузка «$genreName»..." else "🎬 Рекомендации «$genreName»",
-                                        subtitle = "Нажмите ◀ на пульте, чтобы переключить жанр, или OK для поиска кино",
-                                        onClick = { triggerGenreCycleLeft() },
-                                        onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
-                                        modifier = Modifier
-                                            .focusRequester(emptyRecsRequester)
-                                            .onPreviewKeyEvent { keyEvent ->
-                                                if (
-                                                    keyEvent.type == KeyEventType.KeyDown &&
-                                                    keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
-                                                ) {
-                                                    triggerGenreCycleLeft()
-                                                    true
-                                                } else {
-                                                    false
-                                                }
-                                            }
-                                    )
-                                }
-                            } else {
-                                itemsIndexed(
-                                    items = lampaRecommendations,
-                                    key = { _, movie -> "rec_${lampaSelectedGenreId}_${movie.mediaType}_${movie.tmdbId}" },
-                                    contentType = { _, _ -> "lampa_rec_poster" }
-                                ) { index, movie ->
-                                    val itemKey = "rec_${lampaSelectedGenreId}_${movie.mediaType}_${movie.tmdbId}"
-                                    val req = recsItemRequesters.getOrPut(itemKey) { FocusRequester() }
-                                    LampaRecommendationPosterCard(
-                                        movie = movie,
-                                        isFirstInRow = index == 0,
-                                        onClick = { onLampaRecClick(movie) },
-                                        onLongClick = { onLampaRecLongClick(movie) },
-                                        onLeftAtFirstItem = { triggerGenreCycleLeft() },
-                                        onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
-                                        modifier = Modifier.focusRequester(req)
-                                    )
-                                }
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
 
                     // --- ПОЛКА 3: ИСТОРИЯ ---
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                historySectionY = coords.positionInParent().y.toInt()
-                            }
-                    ) {
-                        Text(
-                            text = "ИСТОРИЯ",
-                            style = shelfTitleStyle,
-                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
-                        )
-
-                        LazyRow(
-                            state = historyListState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    if (personalization.showHistoryShelf) {
+                        val historyPrevShelf = personalization.previousLowerShelf(ShelfType.HISTORY)
+                        val historyNextShelf = personalization.nextLowerShelf(ShelfType.HISTORY)
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(174.dp)
-                                .focusRequester(historyFocusRequester)
-                                .focusRestorer()
-                                .focusGroup()
-                                .focusProperties {
-                                    up = recsFocusRequester
-                                    down = continueFocusRequester
+                                .onGloballyPositioned { coords ->
+                                    historySectionY = coords.positionInParent().y.toInt()
                                 }
                         ) {
-                            if (watchHistory.isEmpty()) {
-                                item(key = "empty_history", contentType = "empty_shelf_card") {
-                                    EmptyMediaShelfCard(
-                                        title = "🔍 История просмотров",
-                                        subtitle = "Найдите фильм или сериал через поиск — постеры с источниками появятся здесь",
-                                        onClick = onOpenMovieSearch,
-                                        onFocused = { selectLowerShelf(ShelfType.HISTORY) },
-                                        modifier = Modifier.focusRequester(emptyHistoryRequester)
-                                    )
-                                }
-                            } else {
-                                itemsIndexed(
-                                    items = watchHistory,
-                                    key = { _, item -> "hist_${item.id}" },
-                                    contentType = { _, _ -> "history_poster" }
-                                ) { _, item ->
-                                    val req = historyItemRequesters.getOrPut(item.id) { FocusRequester() }
-                                    HistoryPosterCard(
-                                        item = item,
-                                        onClick = { onHistoryItemClick(item) },
-                                        onLongClick = { onHistoryItemLongClick(item) },
-                                        onFocused = { selectLowerShelf(ShelfType.HISTORY) },
-                                        modifier = Modifier.focusRequester(req)
-                                    )
+                            Text(
+                                text = "ИСТОРИЯ",
+                                style = shelfTitleStyle,
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
+                            )
+
+                            LazyRow(
+                                state = historyListState,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(174.dp)
+                                    .focusRequester(historyFocusRequester)
+                                    .focusRestorer()
+                                    .focusGroup()
+                                    .focusProperties {
+                                        if (historyPrevShelf != null) {
+                                            up = requesterForShelf(historyPrevShelf)
+                                        }
+                                        if (historyNextShelf != null) {
+                                            down = requesterForShelf(historyNextShelf)
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (
+                                            historyPrevShelf == null &&
+                                            keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+                                        ) {
+                                            onExpandChange(false)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            ) {
+                                if (watchHistory.isEmpty()) {
+                                    item(key = "empty_history", contentType = "empty_shelf_card") {
+                                        EmptyMediaShelfCard(
+                                            title = "🔍 История просмотров",
+                                            subtitle = "Найдите фильм или сериал через поиск — постеры с источниками появятся здесь",
+                                            onClick = onOpenMovieSearch,
+                                            onFocused = { selectLowerShelf(ShelfType.HISTORY) },
+                                            modifier = Modifier.focusRequester(emptyHistoryRequester)
+                                        )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = watchHistory,
+                                        key = { _, item -> "hist_${item.id}" },
+                                        contentType = { _, _ -> "history_poster" }
+                                    ) { _, item ->
+                                        val req = historyItemRequesters.getOrPut(item.id) { FocusRequester() }
+                                        HistoryPosterCard(
+                                            item = item,
+                                            onClick = { onHistoryItemClick(item) },
+                                            onLongClick = { onHistoryItemLongClick(item) },
+                                            onFocused = { selectLowerShelf(ShelfType.HISTORY) },
+                                            modifier = Modifier.focusRequester(req)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
 
                     // --- ПОЛКА 3: ПРОДОЛЖИТЬ ПРОСМОТР (ниже ИСТОРИИ) ---
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                continueSectionY = coords.positionInParent().y.toInt()
-                            }
-                    ) {
-                        Text(
-                            text = "ПРОДОЛЖИТЬ ПРОСМОТР",
-                            style = shelfTitleStyle,
-                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
-                        )
-
-                        LazyRow(
-                            state = continueListState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    if (personalization.showContinueWatchingShelf) {
+                        val continuePrevShelf = personalization.previousLowerShelf(ShelfType.CONTINUE_WATCHING)
+                        val continueNextShelf = personalization.nextLowerShelf(ShelfType.CONTINUE_WATCHING)
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(198.dp)
-                                .focusRequester(continueFocusRequester)
-                                .focusRestorer()
-                                .focusGroup()
-                                .focusProperties {
-                                    up = historyFocusRequester
-                                    down = mediaFocusRequester
+                                .onGloballyPositioned { coords ->
+                                    continueSectionY = coords.positionInParent().y.toInt()
                                 }
                         ) {
-                            if (continueWatching.isEmpty()) {
-                                item(key = "empty_continue", contentType = "empty_shelf_card") {
-                                    EmptyMediaShelfCard(
-                                        title = "▶ Продолжить просмотр",
-                                        subtitle = "Незавершённые фильмы и следующие серии сериалов будут ждать здесь",
-                                        onClick = onOpenMovieSearch,
-                                        onFocused = { selectLowerShelf(ShelfType.CONTINUE_WATCHING) },
-                                        modifier = Modifier.focusRequester(emptyContinueRequester)
-                                    )
-                                }
-                            } else {
-                                itemsIndexed(
-                                    items = continueWatching,
-                                    key = { _, item -> "cont_${item.id}" },
-                                    contentType = { _, _ -> "continue_poster" }
-                                ) { _, item ->
-                                    val req = continueItemRequesters.getOrPut(item.id) { FocusRequester() }
-                                    ContinueWatchingPosterCard(
-                                        item = item,
-                                        onClick = { onContinueItemClick(item) },
-                                        onLongClick = { onContinueItemLongClick(item) },
-                                        onFocused = { selectLowerShelf(ShelfType.CONTINUE_WATCHING) },
-                                        modifier = Modifier.focusRequester(req)
-                                    )
+                            Text(
+                                text = "ПРОДОЛЖИТЬ ПРОСМОТР",
+                                style = shelfTitleStyle,
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
+                            )
+
+                            LazyRow(
+                                state = continueListState,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(198.dp)
+                                    .focusRequester(continueFocusRequester)
+                                    .focusRestorer()
+                                    .focusGroup()
+                                    .focusProperties {
+                                        if (continuePrevShelf != null) {
+                                            up = requesterForShelf(continuePrevShelf)
+                                        }
+                                        if (continueNextShelf != null) {
+                                            down = requesterForShelf(continueNextShelf)
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (
+                                            continuePrevShelf == null &&
+                                            keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+                                        ) {
+                                            onExpandChange(false)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            ) {
+                                if (continueWatching.isEmpty()) {
+                                    item(key = "empty_continue", contentType = "empty_shelf_card") {
+                                        EmptyMediaShelfCard(
+                                            title = "▶ Продолжить просмотр",
+                                            subtitle = "Незавершённые фильмы и следующие серии сериалов будут ждать здесь",
+                                            onClick = onOpenMovieSearch,
+                                            onFocused = { selectLowerShelf(ShelfType.CONTINUE_WATCHING) },
+                                            modifier = Modifier.focusRequester(emptyContinueRequester)
+                                        )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = continueWatching,
+                                        key = { _, item -> "cont_${item.id}" },
+                                        contentType = { _, _ -> "continue_poster" }
+                                    ) { _, item ->
+                                        val req = continueItemRequesters.getOrPut(item.id) { FocusRequester() }
+                                        ContinueWatchingPosterCard(
+                                            item = item,
+                                            onClick = { onContinueItemClick(item) },
+                                            onLongClick = { onContinueItemLongClick(item) },
+                                            onFocused = { selectLowerShelf(ShelfType.CONTINUE_WATCHING) },
+                                            modifier = Modifier.focusRequester(req)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
 
                     // --- ПОЛКА 4: МЕДИА И КИНОТЕАТРЫ ---
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { coords ->
-                                mediaSectionY = coords.positionInParent().y.toInt()
-                            }
-                    ) {
-                        Text(
-                            text = "МЕДИА И КИНОТЕАТРЫ",
-                            style = shelfTitleStyle,
-                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
-                        )
-
-                        LazyRow(
-                            state = mediaListState,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    if (personalization.showMediaShelf) {
+                        val mediaPrevShelf = personalization.previousLowerShelf(ShelfType.MEDIA)
+                        val mediaNextShelf = personalization.nextLowerShelf(ShelfType.MEDIA)
+                        val mediaRowHeight = (personalization.tileSizeMode.compactHeightDp + 44).dp
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(138.dp)
-                                .focusRequester(mediaFocusRequester)
-                                .focusRestorer()
-                                .focusGroup()
-                                .focusProperties {
-                                    up = continueFocusRequester
-                                    down = allAppsFocusRequester
+                                .onGloballyPositioned { coords ->
+                                    mediaSectionY = coords.positionInParent().y.toInt()
                                 }
                         ) {
-                            itemsIndexed(
-                                items = mediaApps,
-                                key = { _, item -> item.packageName },
-                                contentType = { _, _ -> "media_app_tile" }
-                            ) { index, item ->
-                                val itemRequester = mediaItemRequesters.getOrPut(item.packageName) { FocusRequester() }
-                                AppTileCard(
-                                    item = item,
-                                    isCompact = true,
-                                    onClick = { onAppClick(item) },
-                                    onLongClick = { onAppLongClick(item, ShelfType.MEDIA, index) },
-                                    onFocused = { selectLowerShelf(ShelfType.MEDIA) },
-                                    modifier = Modifier.focusRequester(itemRequester)
-                                )
+                            Text(
+                                text = "МЕДИА И КИНОТЕАТРЫ",
+                                style = shelfTitleStyle,
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 4.dp)
+                            )
+
+                            LazyRow(
+                                state = mediaListState,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(mediaRowHeight)
+                                    .focusRequester(mediaFocusRequester)
+                                    .focusRestorer()
+                                    .focusGroup()
+                                    .focusProperties {
+                                        if (mediaPrevShelf != null) {
+                                            up = requesterForShelf(mediaPrevShelf)
+                                        }
+                                        if (mediaNextShelf != null) {
+                                            down = requesterForShelf(mediaNextShelf)
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (
+                                            mediaPrevShelf == null &&
+                                            keyEvent.type == KeyEventType.KeyDown &&
+                                            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+                                        ) {
+                                            onExpandChange(false)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            ) {
+                                itemsIndexed(
+                                    items = mediaApps,
+                                    key = { _, item -> item.packageName },
+                                    contentType = { _, _ -> "media_app_tile" }
+                                ) { index, item ->
+                                    val itemRequester = mediaItemRequesters.getOrPut(item.packageName) { FocusRequester() }
+                                    AppTileCard(
+                                        item = item,
+                                        isCompact = true,
+                                        tileSizeMode = personalization.tileSizeMode,
+                                        onClick = { onAppClick(item) },
+                                        onLongClick = { onAppLongClick(item, ShelfType.MEDIA, index) },
+                                        onFocused = { selectLowerShelf(ShelfType.MEDIA) },
+                                        modifier = Modifier.focusRequester(itemRequester)
+                                    )
+                                }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
                     // --- ПОЛКА 5: ВСЕ ПРИЛОЖЕНИЯ ---
+                    val allPrevShelf = personalization.previousLowerShelf(ShelfType.ALL)
+                    val allColumns = personalization.tileSizeMode.allAppsColumns
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -744,7 +830,7 @@ fun ShelvesDrawer(
                         )
 
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(5),
+                            columns = GridCells.Fixed(allColumns),
                             state = allGridState,
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -763,18 +849,32 @@ fun ShelvesDrawer(
                                 contentType = { _, _ -> "all_app_tile" }
                             ) { index, item ->
                                 val itemRequester = allItemRequesters.getOrPut(item.packageName) { FocusRequester() }
-                                val isTopRow = index < 5
+                                val isTopRow = index < allColumns
                                 AppTileCard(
                                     item = item,
                                     isCompact = true,
+                                    tileSizeMode = personalization.tileSizeMode,
                                     onClick = { onAppClick(item) },
                                     onLongClick = { onAppLongClick(item, ShelfType.ALL, index) },
                                     onFocused = { selectLowerShelf(ShelfType.ALL) },
                                     modifier = Modifier
                                         .focusRequester(itemRequester)
                                         .focusProperties {
-                                            if (isTopRow) {
-                                                up = mediaFocusRequester
+                                            if (isTopRow && allPrevShelf != null) {
+                                                up = requesterForShelf(allPrevShelf)
+                                            }
+                                        }
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (
+                                                isTopRow &&
+                                                allPrevShelf == null &&
+                                                keyEvent.type == KeyEventType.KeyDown &&
+                                                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+                                            ) {
+                                                onExpandChange(false)
+                                                true
+                                            } else {
+                                                false
                                             }
                                         }
                                 )

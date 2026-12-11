@@ -33,6 +33,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.model.ActiveOverlay
 import com.example.smarttvtuner.model.AfrPlayerProfile
 import com.example.smarttvtuner.model.AggregatorInstallItem
@@ -94,6 +95,7 @@ fun LauncherScreen(
     onDismissOverlay: () -> Unit,
     onToggleFavorite: (ActiveOverlay.CardMenu) -> Unit,
     onMoveCard: (ActiveOverlay.CardMenu, Int) -> Unit,
+    onHideCard: (ActiveOverlay.CardMenu) -> Unit,
     onUninstallCard: (ActiveOverlay.CardMenu) -> Unit,
     onCardVoiceAssistant: (ActiveOverlay.CardMenu) -> Unit,
     onStartVoice: () -> Unit,
@@ -132,6 +134,14 @@ fun LauncherScreen(
     onOpenUsbStorage: () -> Unit,
     onOpenUsbWithApp: (TvAppItem) -> Unit,
     onOpenAndroidStorageSettings: () -> Unit,
+    onOpenQuickConnectivity: () -> Unit,
+    onOpenDesktopPersonalization: () -> Unit,
+    onSelectTileSize: (TileSizeMode) -> Unit,
+    onToggleShelfVisibility: (ShelfType) -> Unit,
+    onUnhideApp: (String) -> Unit,
+    onUnhideAllApps: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     onSelectCity: (String) -> Unit,
     onSelectWallpaperMode: (String, String) -> Unit,
     onSetSleepTimeout: (Int) -> Unit,
@@ -239,6 +249,7 @@ fun LauncherScreen(
                     weatherCity = state.weatherCity,
                     weatherConditionTag = state.weatherConditionTag,
                     usbDrivesCount = state.usbDrives.size,
+                    isNetworkOnline = state.connectivityStatus.isOnline,
                     topBarEntryFocusRequester = topBarFocusRequester,
                     downFocusRequester = favoritesFocusRequester,
                     onWeatherClick = onOpenWeatherCity,
@@ -247,6 +258,7 @@ fun LauncherScreen(
                     onNextWallpaper = onNextWallpaper,
                     onOpenWallpaperModes = onOpenWallpaperModes,
                     onAiClick = onOpenAiAssistant,
+                    onConnectivityClick = onOpenQuickConnectivity,
                     onSettingsClick = onOpenSettings,
                     onSleepClick = { onSleepModeChange(true) }
                 )
@@ -263,6 +275,7 @@ fun LauncherScreen(
                     continueWatching = state.continueWatching,
                     mediaApps = state.mediaApps,
                     allApps = state.allApps,
+                    personalization = state.personalization,
                     isExpanded = state.isDrawerExpanded,
                     focusTargetEvent = state.focusTargetEvent,
                     favoritesFocusRequester = favoritesFocusRequester,
@@ -315,6 +328,7 @@ fun LauncherScreen(
             onDismiss = onDismissOverlay,
             onToggleFavorite = onToggleFavorite,
             onMoveCard = onMoveCard,
+            onHideCard = onHideCard,
             onUninstallCard = onUninstallCard,
             onCardVoiceAssistant = onCardVoiceAssistant,
             onStartVoice = onStartVoice,
@@ -371,6 +385,13 @@ fun LauncherScreen(
             onRemoveRemoteBinding = onRemoveRemoteBinding,
             onOpenUsbWithApp = onOpenUsbWithApp,
             onOpenAndroidStorageSettings = onOpenAndroidStorageSettings,
+            onOpenDesktopPersonalization = onOpenDesktopPersonalization,
+            onSelectTileSize = onSelectTileSize,
+            onToggleShelfVisibility = onToggleShelfVisibility,
+            onUnhideApp = onUnhideApp,
+            onUnhideAllApps = onUnhideAllApps,
+            onOpenWifiSettings = onOpenWifiSettings,
+            onOpenBluetoothSettings = onOpenBluetoothSettings,
             onSelectCity = onSelectCity,
             onSelectWallpaperMode = onSelectWallpaperMode,
             onNextWallpaper = onNextWallpaper,

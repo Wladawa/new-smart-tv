@@ -40,6 +40,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.model.TvAppItem
 import com.example.smarttvtuner.ui.theme.GlassColors
 
@@ -71,18 +72,32 @@ private val AppLabelCompactFocused = TextStyle(
     shadow = GlassColors.ReadableTextShadow
 )
 
+private val AppLabelLarge = TextStyle(
+    color = Color(0xFFF1F5F9),
+    fontSize = 15.5.sp,
+    fontWeight = FontWeight.Medium,
+    shadow = GlassColors.ReadableTextShadow
+)
+private val AppLabelLargeFocused = TextStyle(
+    color = Color.White,
+    fontSize = 15.5.sp,
+    fontWeight = FontWeight.Bold,
+    shadow = GlassColors.ReadableTextShadow
+)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun AppTileCard(
     item: TvAppItem,
     isCompact: Boolean,
+    tileSizeMode: TileSizeMode = TileSizeMode.STANDARD,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onFocused: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val cardWidth = if (isCompact) 156.dp else 182.dp
-    val cardHeight = if (isCompact) 94.dp else 112.dp
+    val cardWidth = (if (isCompact) tileSizeMode.compactWidthDp else tileSizeMode.favWidthDp).dp
+    val cardHeight = (if (isCompact) tileSizeMode.compactHeightDp else tileSizeMode.favHeightDp).dp
     var isFocused by remember { mutableStateOf(false) }
 
     Column(
@@ -141,8 +156,10 @@ fun AppTileCard(
             textAlign = TextAlign.Center,
             modifier = Modifier.width(cardWidth),
             style = when {
-                isCompact && isFocused -> AppLabelCompactFocused
-                isCompact -> AppLabelCompact
+                tileSizeMode == TileSizeMode.LARGE && !isCompact && isFocused -> AppLabelLargeFocused
+                tileSizeMode == TileSizeMode.LARGE && !isCompact -> AppLabelLarge
+                (isCompact || tileSizeMode == TileSizeMode.COMPACT) && isFocused -> AppLabelCompactFocused
+                isCompact || tileSizeMode == TileSizeMode.COMPACT -> AppLabelCompact
                 isFocused -> AppLabelRegularFocused
                 else -> AppLabelRegular
             }
