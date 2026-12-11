@@ -340,7 +340,7 @@ data class LauncherUiState(
     val iptvCustomPlaylistUrl: String = "",
     val afrState: AfrConfigState = AfrConfigState(),
     val defaultLauncherState: DefaultLauncherState = DefaultLauncherState(),
-    val appVersionName: String = "1.7.0",
+    val appVersionName: String = "1.7.1",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

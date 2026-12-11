@@ -1,0 +1,102 @@
+package com.example.smarttvtuner
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Тесты строгой изоляции device-specific исправлений.
+ * Гарантируют, что квирк для одного проблемного устройства НЕ активируется на других исправных устройствах.
+ */
+class DeviceQuirksTest {
+
+    companion object {
+        val XIAOMI_TV_STICK_4K = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "MiTV-AYFR0",
+            device = "soul",
+            apiLevel = 30,
+            osKind = TvOsKind.ANDROID_TV
+        )
+        val XIAOMI_MI_BOX_4 = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "MIBOX4",
+            device = "oneday",
+            apiLevel = 28,
+            osKind = TvOsKind.ANDROID_TV
+        )
+        val XIAOMI_MI_BOX_3 = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "MIBOX3",
+            device = "once",
+            apiLevel = 28,
+            osKind = TvOsKind.ANDROID_TV
+        )
+        val XIAOMI_MI_BOX_S_2ND = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "MiTV-AFKR0",
+            device = "jaws",
+            apiLevel = 30,
+            osKind = TvOsKind.GOOGLE_TV
+        )
+        val XIAOMI_TV_HYPEROS_14 = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "MiTV-MZTU0",
+            device = "taro",
+            apiLevel = 34,
+            osKind = TvOsKind.GOOGLE_TV
+        )
+        val GENERIC_HEALTHY_SONY = DeviceIdentity(
+            manufacturer = "Sony",
+            model = "BRAVIA 4K VH2",
+            device = "bravia",
+            apiLevel = 31,
+            osKind = TvOsKind.GOOGLE_TV
+        )
+    }
+
+    @Test
+    fun emptyMatcher_neverMatchesAnyDevice() {
+        val empty = DeviceMatcher()
+        assertFalse(empty.matches(XIAOMI_TV_STICK_4K))
+        assertFalse(empty.matches(XIAOMI_MI_BOX_4))
+        assertFalse(empty.matches(XIAOMI_MI_BOX_S_2ND))
+        assertFalse(empty.matches(XIAOMI_TV_HYPEROS_14))
+        assertFalse(empty.matches(GENERIC_HEALTHY_SONY))
+    }
+
+    @Test
+    fun setupWraithQuirk_activatesOnlyOnMiBoxS2ndGenGoogleTv11() {
+        assertTrue(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).disableSetupWraithOnHomePin)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).disableSetupWraithOnHomePin)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_4).disableSetupWraithOnHomePin)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).disableSetupWraithOnHomePin)
+        assertFalse(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).disableSetupWraithOnHomePin)
+    }
+
+    @Test
+    fun hyperOsMicReleaseDelay_activatesOnlyOnXiaomiHyperOsAndroid13Plus() {
+        assertEquals(380L, DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).katnissReleaseDelayMs)
+        assertEquals(280L, DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).katnissReleaseDelayMs)
+        assertEquals(280L, DeviceQuirks.resolve(XIAOMI_MI_BOX_4).katnissReleaseDelayMs)
+        assertEquals(280L, DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).katnissReleaseDelayMs)
+        assertEquals(280L, DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).katnissReleaseDelayMs)
+    }
+
+    @Test
+    fun legacyMiBoxVolumeQuirk_activatesOnlyOnMiBox3And4() {
+        assertTrue(DeviceQuirks.resolve(XIAOMI_MI_BOX_3).forceStreamMusicVolumeAdjust)
+        assertTrue(DeviceQuirks.resolve(XIAOMI_MI_BOX_4).forceStreamMusicVolumeAdjust)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).forceStreamMusicVolumeAdjust)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).forceStreamMusicVolumeAdjust)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).forceStreamMusicVolumeAdjust)
+        assertFalse(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).forceStreamMusicVolumeAdjust)
+    }
+
+    @Test
+    fun healthyReferenceDevices_haveZeroUnexpectedQuirks() {
+        assertTrue(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).activeQuirkIds.isEmpty())
+        assertTrue(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).activeQuirkIds.isEmpty())
+    }
+}

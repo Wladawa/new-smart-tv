@@ -36,8 +36,97 @@ FORBIDDEN_EXACT = {
     "app/build.gradle.kts",
 }
 GEMINI_MODELS = ["gemini-2.5-pro", "gemini-3.5-flash", "gemini-2.5-flash"]
-MAX_FILES_PER_FIX = 4
-MAX_CHANGED_LINES = 250
+MAX_FILES_PER_FIX = 5
+MAX_CHANGED_LINES = 280
+DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
+DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
+HARDWARE_SENSITIVE_FILES = {
+    "app/src/main/java/com/example/smarttvtuner/MainActivity.kt",
+    "app/src/main/java/com/example/smarttvtuner/VoiceButtonService.kt",
+    "app/src/main/java/com/example/smarttvtuner/AdbManager.kt",
+    "app/src/main/java/com/example/smarttvtuner/AfrManager.kt",
+    "app/src/main/java/com/example/smarttvtuner/ui/components/IptvPlayerOverlay.kt",
+}
+
+
+def parse_issue_metadata(issue_body: str) -> dict:
+    """Извлекает модель, кодовое имя, API, ОС, категорию и критичность из таблицы GitHub Issue."""
+    meta = {
+        "manufacturer_model": "",
+        "device_codename": "",
+        "api_level": "",
+        "os_kind": "",
+        "severity": "",
+        "category": "",
+        "code": "",
+    }
+    m_dev = re.search(r"\|\s*\*\*Устройство\*\*\s*\|\s*`([^`]+)`\s*\(`([^`]+)`\)", issue_body)
+    if m_dev:
+        meta["manufacturer_model"] = m_dev.group(1).strip()
+        meta["device_codename"] = m_dev.group(2).strip()
+    m_api = re.search(r"API\s*`(\d+)`", issue_body)
+    if m_api:
+        meta["api_level"] = m_api.group(1).strip()
+    m_os = re.search(r"\|\s*\*\*ОС / Форм-фактор / Профиль\*\*\s*\|\s*`([^`]+)`", issue_body)
+    if m_os:
+        meta["os_kind"] = m_os.group(1).strip()
+    m_sev = re.search(r"\|\s*\*\*Критичность / Категория\*\*\s*\|\s*`([^`]+)`\s*/\s*`([^`]+)`\s*/\s*`([^`]+)`", issue_body)
+    if m_sev:
+        meta["severity"] = m_sev.group(1).strip().lower()
+        meta["category"] = m_sev.group(2).strip().lower()
+        meta["code"] = m_sev.group(3).strip().lower()
+    return meta
+
+
+def validate_device_isolation(plan: dict, edits: list[dict], touched: list[str], meta: dict) -> tuple[bool, str]:
+    """
+    Жёсткий программный предохранитель:
+    если неисправность привязана к конкретному устройству (кнопки, микрофон, громкость, Home, OEM-поведение),
+    запрещает глобально менять код для всех устройств — требует изоляцию через DeviceQuirks.kt.
+    """
+    fix_scope = str(plan.get("fix_scope", "device_specific")).strip().lower()
+    edits_text = "\n".join(str(e.get("replace", "")) for e in edits)
+    uses_quirks = (
+        DEVICE_QUIRKS_PATH in touched
+        or "DeviceQuirks." in edits_text
+        or "DeviceMatcher(" in edits_text
+    )
+    touches_hw_file = any(p in HARDWARE_SENSITIVE_FILES for p in touched)
+    is_non_crash_device_issue = meta.get("severity") in ("anomaly", "user-bug") or meta.get("category") in (
+        "behavioral_anomaly", "user_report"
+    )
+
+    if fix_scope == "device_specific":
+        if not uses_quirks:
+            return (
+                False,
+                "Нарушено правило изоляции по устройству: fix_scope='device_specific', но правки не используют "
+                "DeviceQuirks.kt / DeviceMatcher. Оберни исправление в DeviceQuirks с точным DeviceMatcher под "
+                f"устройство ({meta.get('manufacturer_model')} / {meta.get('device_codename')} / API {meta.get('api_level')}) "
+                "и добавь проверку изоляции в DeviceQuirksTest.kt."
+            )
+        if DEVICE_QUIRKS_PATH in touched and DEVICE_QUIRKS_TEST_PATH not in touched:
+            return (
+                False,
+                "При добавлении правила в DeviceQuirks.kt обязательно добавь юнит-тест в DeviceQuirksTest.kt, "
+                "подтверждающий, что квирк срабатывает ТОЛЬКО на проблемном устройстве и НЕ затрагивает остальные."
+            )
+        return True, "OK (device-scoped via DeviceQuirks)"
+
+    if fix_scope == "universal":
+        # Для не-крэш багов на аппаратно-зависимых файлах требуем явную изоляцию под устройство,
+        # чтобы не сломать остальные исправные приставки и телевизоры!
+        if is_non_crash_device_issue and touches_hw_file and not uses_quirks:
+            return (
+                False,
+                "Опасно менять аппаратно-зависимый файл глобально для отчёта с одного устройства "
+                f"({meta.get('manufacturer_model')} / API {meta.get('api_level')}) без изоляции через DeviceQuirks.kt! "
+                "Изолируй фикс через DeviceQuirks.kt (fix_scope='device_specific') и добавь тест в DeviceQuirksTest.kt, "
+                "чтобы не сломать остальные исправные устройства."
+            )
+        return True, "OK (universal bug fix)"
+
+    return False, f"Некорректное значение fix_scope: '{fix_scope}' (допустимо только 'device_specific' или 'universal')."
 
 
 def list_kotlin_files() -> list[str]:
@@ -181,25 +270,40 @@ def main():
 
     agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8") if (ROOT / "AGENTS.md").exists() else ""
     all_kt = list_kotlin_files()
+    issue_meta = parse_issue_metadata(issue_body)
+    device_desc = (
+        f"Модель: {issue_meta['manufacturer_model'] or 'неизвестно'}, "
+        f"кодовое имя: {issue_meta['device_codename'] or 'неизвестно'}, "
+        f"API: {issue_meta['api_level'] or 'неизвестно'}, "
+        f"ОС: {issue_meta['os_kind'] or 'неизвестно'}"
+    )
 
     system_prompt = (
         "Ты Senior Android TV & Kotlin разработчик проекта New Smart (com.example.smarttvtuner). "
         "Строго соблюдай все критические правила из AGENTS.md (никогда не ломай Google TV Accessibility, "
         "жизненный цикл SpeechRecognizer, D-Pad фокус, лимиты 2 ГБ ОЗУ и безопасные deep-links). "
+        "ГЛАВНОЕ ПРАВИЛО ИЗОЛЯЦИИ: если неисправность проявляется на конкретном устройстве/прошивке/версии Android "
+        "(кнопки пульта, микрофон, громкость IPTV/CEC, перехват Home, установка APK, OEM-особенности), "
+        "исправление ДОЛЖНО касаться ТОЛЬКО этого устройства через DeviceQuirks.kt (DeviceMatcher) и НЕ менять "
+        "поведение на других исправных устройствах! "
         "Отвечай строго валидным JSON без markdown-обёртки.\n\n"
-        f"=== AGENTS.md ===\n{agents_md[:9000]}"
+        f"=== AGENTS.md ===\n{agents_md[:9500]}"
     )
 
     # Шаг 1: выбор релевантных файлов
     select_prompt = (
         f"Проанализируй отчёт о неисправности #{issue_num}:\n"
+        f"Целевое устройство из отчёта: {device_desc}\n"
         f"Заголовок: {issue_title}\n\n{issue_body[:8000]}\n\n"
         f"Список Kotlin-файлов проекта:\n" + "\n".join(all_kt) + "\n\n"
         'Верни JSON: {"files": ["app/src/...kt"], "initial_hypothesis_ru": "краткая гипотеза"}'
-        " (максимум 6 файлов, только действительно нужные)."
+        " (максимум 5 целевых файлов; DeviceQuirks.kt и DeviceQuirksTest.kt будут подключены автоматически)."
     )
     sel = extract_json(call_gemini(select_prompt, system_prompt, api_key))
-    chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:6]
+    chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:5]
+    for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
+        if (ROOT / extra_path).exists() and extra_path not in chosen:
+            chosen.append(extra_path)
 
     if not chosen:
         md = (
@@ -221,22 +325,32 @@ def main():
     context_code = "\n\n".join(files_blob)
 
     patch_prompt = (
-        f"Issue #{issue_num}: {issue_title}\n\n{issue_body[:8000]}\n\n"
+        f"Issue #{issue_num}: {issue_title}\n"
+        f"Целевое устройство из отчёта: {device_desc}\n\n{issue_body[:8000]}\n\n"
         f"Исходный код релевантных файлов:\n{context_code}\n\n"
         "Задача: определи корневую причину. Обрабатывай 3 типа реальных сбоев:\n"
         "1) `crash` / `non-fatal` — падение или ошибка исключения в коде.\n"
         "2) `behavioral_anomaly` (severity: anomaly) — автоматическая фиксация логического несоответствия "
         "(кнопка/установка/громкость/микрофон/запуск не дали ожидаемого результата по логике приложения).\n"
         "3) `user_report` (severity: user-bug) — живое описание неисправности голосом или текстом от пользователя ТВ "
-        "(обязательно анализируй Key Trace, Breadcrumbs, модель устройства и логику нужного экрана!).\n"
-        "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода "
-        "(и при необходимости обновить/добавить JVM unit-тест в app/src/test/), ставь can_autofix=true и confidence='high'.\n"
+        "(обязательно анализируй Key Trace, Breadcrumbs, модель устройства и логику нужного экрана!).\n\n"
+        "ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ИЗОЛЯЦИИ ПО УСТРОЙСТВУ:\n"
+        "- Если сбой специфичен для конкретного устройства/пульта/прошивки/API (или поступил как behavioral_anomaly / user_report "
+        "по аппаратной/OEM-логике: голос, кнопки, громкость, Home, AFR, установка APK), НЕ МЕНЯЙ поведение для остальных устройств!\n"
+        "- Поставь `fix_scope: \"device_specific\"`, зарегистрируй правило с точным `DeviceMatcher` под устройство из отчёта "
+        f"({device_desc}) в `DeviceQuirks.kt`, оберни правку в проверку `DeviceQuirks.isQuirkActive(context, ...)` "
+        "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
+        "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n\n"
+        "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
+        "ставь can_autofix=true и confidence='high'.\n"
         "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
         "либо если фикс требует изменения защищённых файлов (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
         "Верни строго JSON:\n"
         "{\n"
         '  "can_autofix": true/false,\n'
         '  "confidence": "high"|"medium"|"low",\n'
+        '  "fix_scope": "device_specific"|"universal",\n'
+        '  "target_device_guard_ru": "На каких устройствах сработает правка (например: только Xiaomi MIBOX4 / API 28)",\n'
         '  "root_cause_ru": "Подробное объяснение причины на русском",\n'
         '  "fix_summary_ru": "Короткое описание фикса (1 строка для коммита)",\n'
         '  "changelog_ru": "Пункт для Release Notes на русском",\n'
@@ -277,21 +391,32 @@ def main():
             return
 
         revert_git_changes()
-        ok_apply, apply_msg, touched = apply_edits(plan.get("edits") or [])
+        edits_list = plan.get("edits") or []
+        ok_apply, apply_msg, touched = apply_edits(edits_list)
         print(f"[AI] Attempt {attempt} apply: {ok_apply} — {apply_msg}")
         if not ok_apply:
             last_error_log = apply_msg
             continue
 
+        ok_iso, iso_msg = validate_device_isolation(plan, edits_list, touched, issue_meta)
+        print(f"[AI] Attempt {attempt} device isolation check: {ok_iso} — {iso_msg}")
+        if not ok_iso:
+            revert_git_changes()
+            last_error_log = iso_msg
+            continue
+
         ok_build, build_tail = run_gradle_verify()
         print(f"[AI] Attempt {attempt} gradle verify: {ok_build}")
         if ok_build:
+            fix_scope_label = str(plan.get("fix_scope", "device_specific"))
+            guard_desc = str(plan.get("target_device_guard_ru", device_desc))
             md = (
                 f"### 🤖 Автоисправление облачного ИИ-агента (Issue #{issue_num})\n\n"
                 f"- **Корневая причина:** {root_cause}\n"
                 f"- **Что исправлено:** {fix_summary}\n"
+                f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
                 f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
-                f"- **Проверки CI:** `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
+                f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
             )
             write_report(md)
             write_github_output(

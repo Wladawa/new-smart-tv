@@ -81,3 +81,8 @@
    - `JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"`
    - Релизная сборка: `.\gradlew.bat assembleRelease --console=plain` → копировать `app\build\outputs\apk\release\app-release.apk` в `release\New_Smart.apk`.
    - Установка по ADB: `adb connect <TV_IP>:5555` → `adb -s <TV_IP>:5555 install -r release\New_Smart.apk`.
+7. **ОБЯЗАТЕЛЬНАЯ изоляция исправлений под конкретное устройство (`DeviceQuirks.kt`):**
+   - Если неисправность возникает на конкретном устройстве, прошивке, пульте или версии Android (кнопки пульта, микрофон/Katniss, громкость IPTV/HDMI-CEC, перехват «Домой», OEM-настройки, AFR, установка APK и т.д.), исправление **ДОЛЖНО касаться ТОЛЬКО этого устройства** через `DeviceQuirks.kt` (`DeviceMatcher` по `manufacturer` / `model` / `device` / `apiLevel` / `osKind`).
+   - **ЗАПРЕЩЕНО** менять общее поведение для остальных устройств, где всё работает исправно!
+   - Для каждого нового device-specific квирка обязательно добавлять юнит-тест в `DeviceQuirksTest.kt`, подтверждающий активацию на проблемном устройстве и **отсутствие активации** на остальных эталонных устройствах (`MiTV-AYFR0`, `MIBOX4`, `MiTV-AFKR0`, `MiTV-MZTU0`, generic Android TV).
+   - Глобальные (универсальные) правки допустимы только для явных универсальных багов кода (например, `NullPointerException`, неверный URL, парсинг JSON).

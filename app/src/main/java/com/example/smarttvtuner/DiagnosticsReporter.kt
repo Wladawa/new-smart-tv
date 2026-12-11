@@ -524,6 +524,7 @@ object DiagnosticsReporter {
             put("accessibility_enabled", runCatching { VoiceButtonService.isServiceEnabledInSystem(ctx) }.getOrDefault(false))
             put("home_override_enabled", runCatching { VoiceButtonService.isHomeOverrideEnabled(ctx) }.getOrDefault(false))
             put("resolved_home_pkg", homePkg)
+            put("active_quirks", runCatching { DeviceQuirks.formatActiveQuirksSummary(ctx) }.getOrDefault("none"))
         }
 
         val extraObj = JSONObject()

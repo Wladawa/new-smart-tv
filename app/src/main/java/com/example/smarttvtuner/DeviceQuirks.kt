@@ -1,0 +1,178 @@
+package com.example.smarttvtuner
+
+import android.content.Context
+import android.os.Build
+import java.util.Locale
+
+/**
+ * Идентификатор конкретного ТВ-устройства для точечной изоляции исправлений (Device Quirks).
+ *
+ * КРИТИЧЕСКОЕ ПРАВИЛО:
+ * Если неисправность проявляется на конкретной модели, прошивке, пульте или версии Android,
+ * исправление ДОЛЖНО быть привязано через [DeviceMatcher] в [DeviceQuirks],
+ * чтобы НЕ менять поведение и НЕ ломать остальные исправные устройства.
+ */
+data class DeviceIdentity(
+    val manufacturer: String,
+    val model: String,
+    val device: String,
+    val apiLevel: Int,
+    val osKind: TvOsKind
+) {
+    companion object {
+        fun fromCurrentDevice(context: Context): DeviceIdentity {
+            val profile = TvPlatformDetector.detect(context.applicationContext)
+            return DeviceIdentity(
+                manufacturer = Build.MANUFACTURER.orEmpty(),
+                model = Build.MODEL.orEmpty(),
+                device = Build.DEVICE.orEmpty(),
+                apiLevel = Build.VERSION.SDK_INT,
+                osKind = profile.osKind
+            )
+        }
+    }
+}
+
+/**
+ * Предикат совпадения с конкретным устройством/прошивкой.
+ * Пустой [DeviceMatcher] без единого критерия намеренно ВСЕГДА возвращает false
+ * (защита от случайного глобального применения квирка на все устройства).
+ */
+data class DeviceMatcher(
+    val manufacturerContains: String? = null,
+    val modelContains: String? = null,
+    val deviceExact: String? = null,
+    val minApi: Int? = null,
+    val maxApi: Int? = null,
+    val osKind: TvOsKind? = null
+) {
+    fun hasAnyConstraint(): Boolean {
+        return !manufacturerContains.isNullOrBlank() ||
+            !modelContains.isNullOrBlank() ||
+            !deviceExact.isNullOrBlank() ||
+            minApi != null ||
+            maxApi != null ||
+            osKind != null
+    }
+
+    fun matches(id: DeviceIdentity): Boolean {
+        if (!hasAnyConstraint()) return false
+        if (!manufacturerContains.isNullOrBlank() &&
+            !id.manufacturer.contains(manufacturerContains, ignoreCase = true)
+        ) {
+            return false
+        }
+        if (!modelContains.isNullOrBlank() &&
+            !id.model.contains(modelContains, ignoreCase = true)
+        ) {
+            return false
+        }
+        if (!deviceExact.isNullOrBlank() &&
+            !id.device.equals(deviceExact, ignoreCase = true)
+        ) {
+            return false
+        }
+        if (minApi != null && id.apiLevel < minApi) return false
+        if (maxApi != null && id.apiLevel > maxApi) return false
+        if (osKind != null && id.osKind != osKind) return false
+        return true
+    }
+}
+
+data class DeviceQuirkRule(
+    val id: String,
+    val description: String,
+    val matchers: List<DeviceMatcher>
+) {
+    fun matches(identity: DeviceIdentity): Boolean = matchers.any { it.matches(identity) }
+}
+
+data class DeviceQuirkProfile(
+    val activeQuirkIds: Set<String> = emptySet(),
+    val katnissReleaseDelayMs: Long = 280L,
+    val disableSetupWraithOnHomePin: Boolean = false,
+    val forceStreamMusicVolumeAdjust: Boolean = false
+) {
+    fun hasQuirk(id: String): Boolean = id in activeQuirkIds
+}
+
+object DeviceQuirks {
+    const val QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH = "xiaomi_gtv11_setupwraith_home_hijack"
+    const val QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY = "xiaomi_hyperos_tv_mic_release_delay"
+    const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
+
+    /**
+     * Реестр изолированных квирков для конкретных моделей/прошивок.
+     * При добавлении нового device-specific исправления (вручную или облачным ИИ-агентом)
+     * регистрируйте правило здесь с точным [DeviceMatcher] и добавляйте проверку в DeviceQuirksTest.
+     */
+    val rules: List<DeviceQuirkRule> = listOf(
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH,
+            description = "Xiaomi TV Box S 2nd Gen (MiTV-AFKR0 / jaws, Google TV 11): отключать tungsten.setupwraith при закреплении лаунчера",
+            matchers = listOf(
+                DeviceMatcher(modelContains = "MiTV-AFKR", osKind = TvOsKind.GOOGLE_TV, maxApi = 30),
+                DeviceMatcher(deviceExact = "jaws", osKind = TvOsKind.GOOGLE_TV)
+            )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY,
+            description = "Xiaomi TV HyperOS (Android 13/14, MiTV-MZ* / L50MB): увеличенная пауза освобождения BT-микрофона Katniss (380 мс)",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-MZ", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L50M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L43M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L55M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L65M", minApi = 33)
+            )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST,
+            description = "Xiaomi Mi Box 3 / Mi Box 4 (Android TV 8/9, once/oneday): явная регулировка STREAM_MUSIC в IPTV-плеере",
+            matchers = listOf(
+                DeviceMatcher(modelContains = "MIBOX3", maxApi = 29),
+                DeviceMatcher(modelContains = "MIBOX4", maxApi = 29),
+                DeviceMatcher(deviceExact = "once", maxApi = 29),
+                DeviceMatcher(deviceExact = "oneday", maxApi = 29)
+            )
+        )
+    )
+
+    fun resolve(identity: DeviceIdentity): DeviceQuirkProfile {
+        val active = rules
+            .filter { it.matches(identity) }
+            .map { it.id }
+            .toSet()
+
+        return DeviceQuirkProfile(
+            activeQuirkIds = active,
+            katnissReleaseDelayMs = if (QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active) 380L else 280L,
+            disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
+            forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active
+        )
+    }
+
+    fun resolve(context: Context): DeviceQuirkProfile {
+        return resolve(DeviceIdentity.fromCurrentDevice(context))
+    }
+
+    fun isQuirkActive(context: Context, quirkId: String): Boolean {
+        return resolve(context).hasQuirk(quirkId)
+    }
+
+    fun formatActiveQuirksSummary(context: Context): String {
+        val ids = resolve(context).activeQuirkIds
+        return if (ids.isEmpty()) "none" else ids.sorted().joinToString(",")
+    }
+
+    /**
+     * Удобный helper для точечных проверок модели/устройства без создания полного правила.
+     */
+    fun matchesCurrentDevice(context: Context, matcher: DeviceMatcher): Boolean {
+        return matcher.matches(DeviceIdentity.fromCurrentDevice(context))
+    }
+
+    fun describeIdentity(identity: DeviceIdentity): String {
+        return "${identity.manufacturer} ${identity.model} (${identity.device}, API ${identity.apiLevel}, ${identity.osKind.name.lowercase(Locale.US)})"
+    }
+}

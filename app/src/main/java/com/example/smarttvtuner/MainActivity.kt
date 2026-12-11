@@ -455,15 +455,17 @@ class MainActivity : ComponentActivity() {
         val hadActiveRecognizer = directSpeechRecognizer != null || isSpeechSessionRunning
         stopDirectSpeech(updateTimestamp = hadActiveRecognizer)
 
-        // Даём Bluetooth-микрофону пульта, TTS и KatnissRecognitionService (Android TV 11/14)
-        // гарантированно освободить аудиоканал перед следующим startListening().
+        // Даём Bluetooth-микрофону пульта, TTS и KatnissRecognitionService освободить аудиоканал.
+        // Увеличенная пауза (380 мс) применяется изолированно через DeviceQuirks только для Xiaomi HyperOS (Android 13/14).
+        val quirks = DeviceQuirks.resolve(this)
+        val katnissDelayMs = quirks.katnissReleaseDelayMs
         val now = SystemClock.elapsedRealtime()
         val sinceLastStop = if (lastSpeechStopElapsedMs > 0L) now - lastSpeechStopElapsedMs else Long.MAX_VALUE
         val settleDelayMs = when {
             retryAttempt > 0 -> 480L + retryAttempt * 240L
-            hadActiveRecognizer -> 380L
+            hadActiveRecognizer -> katnissDelayMs
             wasTtsSpeaking -> 280L
-            sinceLastStop < 380L -> (380L - sinceLastStop).coerceAtLeast(60L)
+            sinceLastStop < katnissDelayMs -> (katnissDelayMs - sinceLastStop).coerceAtLeast(60L)
             else -> 60L
         }
 
