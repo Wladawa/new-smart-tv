@@ -35,7 +35,7 @@ FORBIDDEN_EXACT = {
     "app/src/main/res/xml/voice_service_config.xml",
     "app/build.gradle.kts",
 }
-GEMINI_MODELS = ["gemini-2.5-pro", "gemini-2.5-flash"]
+GEMINI_MODELS = ["gemini-2.5-pro", "gemini-3.5-flash", "gemini-2.5-flash"]
 MAX_FILES_PER_FIX = 4
 MAX_CHANGED_LINES = 250
 
@@ -167,7 +167,9 @@ def write_report(md: str):
 
 
 def main():
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip().splitlines()[-1].strip()
+    if "=" in api_key and api_key.upper().startswith("DEFAULT_GEMINI_API_KEY="):
+        api_key = api_key.split("=", 1)[1].strip()
     issue_num = os.environ.get("ISSUE_NUMBER", "0")
     issue_title = os.environ.get("ISSUE_TITLE", "")
     issue_body = os.environ.get("ISSUE_BODY", "")
