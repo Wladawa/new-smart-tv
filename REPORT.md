@@ -1,8 +1,8 @@
-# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.2.2)
+# Технический отчёт по проекту New Smart (`SmartTVTuner`, v1.3.1)
 
 **Application ID:** `com.example.smarttvtuner`  
-**Текущая версия:** `v1.2.2` (`versionCode = 5`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`)  
-**Размер release APK (R8 + resource shrinking):** `~4.90 МБ` (снижен с `22.45 МБ`, **-78.2%**)  
+**Текущая версия:** `v1.3.1` (`versionCode = 7`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`, постоянный релизный сертификат `CN=New Smart, O=Wladawa`)  
+**Размер release APK (R8 + resource shrinking):** `~4.93 МБ` (снижен с `22.45 МБ`, **-78.0%**)  
 **Стек:** Kotlin (Coroutines, Flow, StateFlow), Jetpack Compose for TV (`androidx.tv.material3`), AndroidX Media3 (`ExoPlayer`), Coil (`RGB_565`), NanoHTTPD, ZXing, `dev.mobile:dadb:1.2.7`.
 
 ---
@@ -13,7 +13,8 @@
 |---|---|---|---|---|---|---|
 | **Xiaomi Mi Box 4** (`MIBOX4`, `oneday`) | Android TV 9 (API 28) | Amlogic S905X, `armeabi-v7a`, 2 ГБ ОЗУ, 5 ГБ `/data` | `Экономный (LOW_RAM)` | **42 МБ** | **0.0%** | Полностью проверено |
 | **Xiaomi TV Stick 4K** (`MiTV-AYFR0`, `soul`) | Android TV 11 (API 30) | 2 ГБ ОЗУ, 1920×1080 @ 320 dpi | `Сбалансированный (MID_RANGE)` | **72 МБ** (`5.1 МБ` Heap) | **0.0%** | Полностью проверено |
-| **Xiaomi TV `L50MB-APEU`** | Google TV (Android 13/14) | Smart TV Panel, Zero-ADB | `Google TV` Zero-ADB (`SMART_TV_PANEL`) | Оптимизировано | **0.0%** | Профиль и Android 13/14 фиксы готовы |
+| **Xiaomi TV Box S 2nd Gen** (`MiTV-AFKR0`, `jaws`) | Android TV 11 / Google TV (API 30) | 2 ГБ ОЗУ, `armeabi-v7a`, `launcherx` | `Сбалансированный (MID_RANGE)` | **73 МБ** (`10.6 МБ` Heap) | **0.0%** | Полностью проверено (фикс `setupwraith` + 3 подряд голосовых) |
+| **Xiaomi TV `L50MB-APEU` и `MiTV-MZTU0`** | Google TV / HyperOS (Android 13/14) | Smart TV Panel, 2 ГБ ОЗУ, Zero-ADB | `Google TV` Zero-ADB (`SMART_TV_PANEL`, `LOW_RAM` на API 34+) | Оптимизировано | **0.0%** | Профиль и Android 14 фиксы голоса/BAL готовы |
 
 ---
 
