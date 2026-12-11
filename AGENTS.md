@@ -37,7 +37,7 @@
 
 # SmartTVTuner («New Smart») — Полная база знаний проекта
 - **Application ID:** `com.example.smarttvtuner` (MainActivity: `.MainActivity`, AccessibilityService: `.VoiceButtonService`, Application: `.SmartTvApplication`, `minSdk = 23`, `targetSdk = 34`, `compileSdk = 37`).
-- **Готовый APK:** `release\New_Smart.apk` (`v1.2.2`, `versionCode = 5`, ~4.93 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; поддерживает `keystore.properties` для единого релизного ключа, при его отсутствии подписывается debug-ключом).
+- **Готовый APK:** `release\New_Smart.apk` (`v1.3.1`, `versionCode = 7`, ~4.93 МБ, R8 release-сборка с `isMinifyEnabled = true`, `isShrinkResources = true`; подписана постоянным релизным сертификатом `signing\new_smart_release.jks` (`CN=New Smart, O=Wladawa`, SHA-256 `D6:25:6F:01…41:F9`) через `keystore.properties`; `DEFAULT_GEMINI_API_KEY` вынесен в `local.properties` → `BuildConfig`).
 - **Backups:** Локальные ZIP-архивы `app\src` сохраняются в `backups\` после подтверждённых сборок (на Windows использовать `[System.IO.Compression.ZipFile]::CreateFromDirectory`, не `Compress-Archive`).
 
 ## Проверенные устройства
@@ -47,8 +47,11 @@
 2. **Xiaomi Mi Box 4 (`MIBOX4`, `oneday`, Android TV 9 / API 28, Amlogic S905X, `armeabi-v7a`, 2 ГБ ОЗУ, 5 ГБ `/data`):**
    - Локальный ADB: `192.168.17.250:5555`.
    - Автопрофиль: `Экономный (LOW_RAM)` при малом свободном `/data` — `42 МБ` PSS, старт `1.73 с`, `0.0%` CPU в покое, системные анимации `0.5x`.
-3. **Xiaomi TV `L50MB-APEU` (Google TV, Android 13/14, без отладки по USB):**
-   - Автопрофиль: `Google TV` Zero-ADB (`useZeroAdbMode = true`), форм-фактор `SMART_TV_PANEL` (автосон `15 мин`, бесшовный AFR).
+3. **Xiaomi TV Box S 2nd Gen (`MiTV-AFKR0`, `jaws`, Android TV 11 / API 30, Google TV `launcherx`, 2 ГБ ОЗУ, `armeabi-v7a`):**
+   - Локальный ADB: `192.168.17.169:5555`.
+   - Важно: после отключения `launcherx` перехватывал `HOME` системный `com.google.android.tungsten.setupwraith/.RecoveryActivity` (`priority=1`, оставлял `mCurrentFocus=null`) — исправлено автоотключением `setupwraith` в `AdbManager.setAsDefaultLauncher()` и добавлением в `VoiceButtonService.KNOWN_STOCK_HOME_PACKAGES`.
+4. **Xiaomi TV `L50MB-APEU` и `MiTV-MZTU0` (Google TV / HyperOS, Android 13/14, `UKN1.240806.017.V816...`, 2 ГБ ОЗУ):**
+   - Автопрофиль: `Google TV` Zero-ADB (`useZeroAdbMode = true`), форм-фактор `SMART_TV_PANEL` (`MiTV-MZ*` + `L32M..L75M`), `LOW_RAM` на API 34+ ≤ 2.2 ГБ ОЗУ.
 
 ## Ключевые модули
 - `TvPlatformDetector.kt` — автоопределение ОС (`GOOGLE_TV` / `ANDROID_TV` / `FIRE_TV` / `AOSP_TV`), форм-фактора (`SMART_TV_PANEL` / `TV_STICK` / `TV_BOX`) и железа (`LOW_RAM` / `MID_RANGE` / `HIGH_END`) с автоматическим `DeviceTuningProfile` (Coil, обои, постеры, буфер IPTV, AFR, сон, анимации).
@@ -67,8 +70,10 @@
    - На Android 13/14 при сторонней установке APK пользователь должен сначала включить «Разрешить ограниченные настройки» в «О приложении New Smart» (кнопка в `DefaultLauncherSetupOverlay` показывается только на API ≥ 33).
 2. **AndroidManifest HOME-фильтр:** держать `HOME`+`DEFAULT` в отдельном `<intent-filter>` от `LEANBACK_LAUNCHER`+`LAUNCHER`, `android:stateNotNeeded="true"`.
 3. **Запрет на 60 FPS анимации в покое:** в `TopBar.kt` (`GlowingClock`) и `SleepModeOverlay` обновлять время строго на границе минуты (без `rememberInfiniteTransition` и ежесекундных тиков).
-4. **Перехват кнопки микрофона на Mi Box 4 (`com.google.android.katniss`):**
-   - В `VoiceButtonService.kt` сохранять перехват оверлея `katniss` (`GLOBAL_ACTION_BACK` + 220 мс + `ACTION_VOICE_COMMAND`), в `MainActivity.kt` — `dispatchKeyEvent` для `KEYCODE_ASSIST` и автоповтор при `ERROR_RECOGNIZER_BUSY`.
+4. **Перехват кнопки микрофона и многошаговый голосовой ввод (`com.google.android.katniss`, Android 9–14):**
+   - В `MainActivity.kt` ВСЕГДА вызывать `stopDirectSpeech()` внутри `onResults()` и `onError()` (иначе `SpeechRecognizer` держит BT-микрофон/Katniss и 2-й запрос работает только после «Домой»!), выдерживать паузу освобождения 280–380 мс, держать watchdog 15 с и автоповтор (2 попытки) при `ERROR_RECOGNIZER_BUSY`/`ERROR_AUDIO`/`ERROR_CLIENT`.
+   - В `VoiceButtonService.kt` НИКОГДА не слать `GLOBAL_ACTION_BACK` на `katniss` при активном `directSpeechActive`, поглощать и `ACTION_DOWN`, и `ACTION_UP` у `KEYCODE_ASSIST`/`VOICE_ASSIST`/`SEARCH`, и вызывать `foregroundVoiceTrigger` напрямую, когда `MainActivity` уже на экране.
+   - В `GlassOverlays.kt` перехватывать `KEYCODE_ASSIST`/`VOICE_ASSIST`/`SEARCH` внутри `Dialog.onPreviewKeyEvent`.
 5. **Безопасные deep-links кинотеатров:**
    - НЕ слать `ACTION_VIEW` с TMDB URL в `com.swiftsoft.viewbox` (падает `TvMainActivity.<init>` на холодном старте) — только `ACTION_SEARCH` на `SplashActivity` + буфер обмена.
    - Для `com.lazycatsoftware.lmd` (LazyMedia) и `com.hd.videoboxalfa` использовать запуск на `Dispatchers.Main` + копирование названия фильма в буфер обмена.
