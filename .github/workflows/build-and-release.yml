@@ -1,0 +1,79 @@
+name: Build & Publish Signed OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Краткое описание релиза (необязательно)"
+        required: false
+        default: "Плановое обновление New Smart для Android TV и Google TV."
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Restore signing keystore and local.properties
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEFAULT_GEMINI_API_KEY: ${{ secrets.DEFAULT_GEMINI_API_KEY }}
+          DIAGNOSTICS_ENDPOINT_URL: ${{ secrets.DIAGNOSTICS_ENDPOINT_URL }}
+          DIAGNOSTICS_APP_SECRET: ${{ secrets.DIAGNOSTICS_APP_SECRET }}
+        run: |
+          mkdir -p signing
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > signing/new_smart_release.jks
+          cat > keystore.properties << EOF
+          storeFile=signing/new_smart_release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          cat > local.properties << EOF
+          DEFAULT_GEMINI_API_KEY=$DEFAULT_GEMINI_API_KEY
+          DIAGNOSTICS_ENDPOINT_URL=$DIAGNOSTICS_ENDPOINT_URL
+          DIAGNOSTICS_APP_SECRET=$DIAGNOSTICS_APP_SECRET
+          EOF
+          chmod +x gradlew
+
+      - name: Run JVM unit tests, lint & signed release build
+        run: ./gradlew testDebugUnitTest lintVitalRelease assembleRelease --console=plain
+
+      - name: Publish GitHub Release (New_Smart.apk)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ github.event.inputs.release_notes || 'Обновление New Smart для Android TV и Google TV.' }}
+        run: |
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          TAG="v${VER}"
+          mkdir -p dist_release
+          cp app/build/outputs/apk/release/app-release.apk dist_release/New_Smart.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist_release/New_Smart.apk --clobber
+          else
+            gh release create "$TAG" dist_release/New_Smart.apk \
+              --title "New Smart $TAG" \
+              --notes "$NOTES"
+          fi
+
+      - name: Cleanup secrets
+        if: always()
+        run: rm -rf signing/ keystore.properties local.properties dist_release/
