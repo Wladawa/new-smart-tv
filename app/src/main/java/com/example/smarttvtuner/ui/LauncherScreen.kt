@@ -123,7 +123,7 @@ fun LauncherScreen(
     onCheckSelfUpdate: () -> Unit,
     onOpenReportIssue: () -> Unit,
     onUpdateBugReportDraft: (String) -> Unit,
-    onSubmitUserBugReport: (String, String) -> Unit,
+    onSubmitUserBugReport: (String, String, Boolean) -> Unit,
     onToggleAutoDiagnostics: () -> Unit,
     onOpenRemoteButtons: () -> Unit,
     onStartCaptureRemoteKey: () -> Unit,

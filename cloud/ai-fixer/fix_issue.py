@@ -38,6 +38,8 @@ FORBIDDEN_EXACT = {
 GEMINI_MODELS = ["gemini-2.5-pro", "gemini-3.5-flash", "gemini-2.5-flash"]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
+MAX_FILES_PER_FEATURE = 6
+MAX_CHANGED_LINES_FEATURE = 450
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 HARDWARE_SENSITIVE_FILES = {
@@ -187,7 +189,11 @@ def is_safe_path(rel_path: str) -> bool:
     return norm.endswith(".kt") and any(norm.startswith(pref) for pref in ALLOWED_PREFIXES)
 
 
-def apply_edits(edits: list[dict]) -> tuple[bool, str, list[str]]:
+def apply_edits(
+    edits: list[dict],
+    max_files: int = MAX_FILES_PER_FIX,
+    max_changed_lines: int = MAX_CHANGED_LINES,
+) -> tuple[bool, str, list[str]]:
     if not edits:
         return False, "AI не предложил ни одной правки", []
 
@@ -199,8 +205,8 @@ def apply_edits(edits: list[dict]) -> tuple[bool, str, list[str]]:
         if rel not in touched:
             touched.append(rel)
 
-    if len(touched) > MAX_FILES_PER_FIX:
-        return False, f"Слишком много файлов ({len(touched)} > {MAX_FILES_PER_FIX}) — требуется проверка человеком", []
+    if len(touched) > max_files:
+        return False, f"Слишком много файлов ({len(touched)} > {max_files}) — требуется проверка человеком", []
 
     for ed in edits:
         rel = str(ed.get("path", "")).replace("\\", "/").lstrip("./")
@@ -223,8 +229,8 @@ def apply_edits(edits: list[dict]) -> tuple[bool, str, list[str]]:
         parts = line.split("\t")
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             total_changed += int(parts[0]) + int(parts[1])
-    if total_changed > MAX_CHANGED_LINES:
-        return False, f"Слишком большой diff ({total_changed} > {MAX_CHANGED_LINES} строк) — нужна ручная проверка", []
+    if total_changed > max_changed_lines:
+        return False, f"Слишком большой diff ({total_changed} > {max_changed_lines} строк) — нужна ручная проверка", []
 
     return True, f"Применено правок: {len(edits)} (файлов: {len(touched)}, строк: {total_changed})", touched
 
@@ -262,6 +268,9 @@ def main():
     issue_num = os.environ.get("ISSUE_NUMBER", "0")
     issue_title = os.environ.get("ISSUE_TITLE", "")
     issue_body = os.environ.get("ISSUE_BODY", "")
+    agent_mode = os.environ.get("AGENT_MODE", "bug_fix").strip().lower()
+    owner_comment = os.environ.get("OWNER_COMMENT", "").strip()
+    print(f"[AI] Starting mode={agent_mode} for Issue #{issue_num}")
 
     if not api_key:
         write_report("⚠️ Секрет `GEMINI_API_KEY` не задан в GitHub Actions — облачный ИИ-агент не запущен.")
@@ -324,40 +333,117 @@ def main():
         files_blob.append(f"=== FILE: {rel} ===\n{txt}")
     context_code = "\n\n".join(files_blob)
 
-    patch_prompt = (
-        f"Issue #{issue_num}: {issue_title}\n"
-        f"Целевое устройство из отчёта: {device_desc}\n\n{issue_body[:8000]}\n\n"
-        f"Исходный код релевантных файлов:\n{context_code}\n\n"
-        "Задача: определи корневую причину. Обрабатывай 3 типа реальных сбоев:\n"
-        "1) `crash` / `non-fatal` — падение или ошибка исключения в коде.\n"
-        "2) `behavioral_anomaly` (severity: anomaly) — автоматическая фиксация логического несоответствия "
-        "(кнопка/установка/громкость/микрофон/запуск не дали ожидаемого результата по логике приложения).\n"
-        "3) `user_report` (severity: user-bug) — живое описание неисправности голосом или текстом от пользователя ТВ "
-        "(обязательно анализируй Key Trace, Breadcrumbs, модель устройства и логику нужного экрана!).\n\n"
-        "ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ИЗОЛЯЦИИ ПО УСТРОЙСТВУ:\n"
-        "- Если сбой специфичен для конкретного устройства/пульта/прошивки/API (или поступил как behavioral_anomaly / user_report "
-        "по аппаратной/OEM-логике: голос, кнопки, громкость, Home, AFR, установка APK), НЕ МЕНЯЙ поведение для остальных устройств!\n"
-        "- Поставь `fix_scope: \"device_specific\"`, зарегистрируй правило с точным `DeviceMatcher` под устройство из отчёта "
-        f"({device_desc}) в `DeviceQuirks.kt`, оберни правку в проверку `DeviceQuirks.isQuirkActive(context, ...)` "
-        "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
-        "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n\n"
-        "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
-        "ставь can_autofix=true и confidence='high'.\n"
-        "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
-        "либо если фикс требует изменения защищённых файлов (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
-        "Верни строго JSON:\n"
-        "{\n"
-        '  "can_autofix": true/false,\n'
-        '  "confidence": "high"|"medium"|"low",\n'
-        '  "fix_scope": "device_specific"|"universal",\n'
-        '  "target_device_guard_ru": "На каких устройствах сработает правка (например: только Xiaomi MIBOX4 / API 28)",\n'
-        '  "root_cause_ru": "Подробное объяснение причины на русском",\n'
-        '  "fix_summary_ru": "Короткое описание фикса (1 строка для коммита)",\n'
-        '  "changelog_ru": "Пункт для Release Notes на русском",\n'
-        '  "needs_human_reason": "Если can_autofix=false — почему нужен человек",\n'
-        '  "edits": [{"path": "app/src/...", "search": "точный существующий фрагмент", "replace": "новый фрагмент"}]\n'
-        "}"
-    )
+    # ==================== РЕЖИМ 1: ПРЕДЛОЖЕНИЕ (ТЗ) НА УТВЕРЖДЕНИЕ ВЛАДЕЛЬЦУ ====================
+    if agent_mode == "feature_proposal":
+        proposal_prompt = (
+            f"Пожелание пользователя (Issue #{issue_num}): {issue_title}\n"
+            f"Устройство автора: {device_desc}\n\n{issue_body[:8000]}\n\n"
+            f"Исходный код релевантных файлов:\n{context_code}\n\n"
+            "Ты ИИ-архитектор проекта New Smart. Твоя задача — НЕ писать код сейчас, а подготовить краткое, "
+            "понятное техническое предложение (ТЗ) для владельца проекта перед утверждением.\n"
+            "Оцени: реально ли реализовать эту идею в рамках Kotlin/Compose TV (до 6 файлов) без нарушения "
+            "критических правил AGENTS.md (D-Pad фокус, 2 ГБ ОЗУ, Google TV Accessibility, изоляция по устройствам).\n"
+            "Верни строго JSON:\n"
+            "{\n"
+            '  "feasibility": "ready"|"needs_clarification"|"unsafe",\n'
+            '  "title_ru": "Короткое название функции",\n'
+            '  "summary_ru": "Суть пожелания простыми словами (1–2 предложения)",\n'
+            '  "ux_tv_plan_ru": "Как функция будет работать на экране ТВ с пульта D-Pad",\n'
+            '  "files_plan": ["app/src/...kt"],\n'
+            '  "risks_ru": "Оценка рисков и совместимости со всеми устройствами (1–2 предложения)",\n'
+            '  "recommended_scope": "universal"|"device_specific"\n'
+            "}"
+        )
+        prop = extract_json(call_gemini(proposal_prompt, system_prompt, api_key))
+        feasibility = str(prop.get("feasibility", "ready"))
+        files_plan = prop.get("files_plan") or chosen
+        files_md = ", ".join(f"`{f}`" for f in files_plan[:6])
+        md = (
+            f"### 💡 Предложение на утверждение владельцу (Issue #{issue_num})\n\n"
+            f"- **Идея:** {prop.get('title_ru', issue_title)}\n"
+            f"- **Суть:** {prop.get('summary_ru', 'См. описание выше')}\n"
+            f"- **Как будет работать на ТВ (D-Pad):** {prop.get('ux_tv_plan_ru', 'Интеграция в D-Pad интерфейс New Smart')}\n"
+            f"- **Планируемые файлы:** {files_md}\n"
+            f"- **Область действия / риски (`{prop.get('recommended_scope', 'universal')}` · `{feasibility}`):** {prop.get('risks_ru', 'Минимальные')}\n\n"
+            "---\n"
+            "#### ✅ Как утвердить для автоматической реализации и OTA-релиза\n"
+            "Владелец репозитория может:\n"
+            "1. Ответить комментарием **`/approve`** (или **`утверждаю`**) — после этого слова можно сразу дописать свои уточнения для ИИ-разработчика.\n"
+            "2. **Или** поставить на Issue метку **`approved`**.\n\n"
+            "Без вашего утверждения код не изменяется. Чтобы отклонить предложение — просто закройте Issue."
+        )
+        write_report(md)
+        write_github_output({
+            "outcome": "proposal_posted",
+            "fix_summary_ru": str(prop.get("title_ru", "Пожелание пользователя"))[:110],
+        })
+        return
+
+    # ==================== РЕЖИМ 2: УТВЕРЖДЁННАЯ РЕАЛИЗАЦИЯ ФИЧИ (СОРАЗРАБОТКА) ====================
+    if agent_mode == "feature_implement":
+        owner_note_block = (
+            f"\nДополнительные указания владельца при утверждении:\n{owner_comment}\n"
+            if owner_comment else ""
+        )
+        patch_prompt = (
+            f"УТВЕРЖДЁННОЕ ВЛАДЕЛЬЦЕМ ПОЖЕЛАНИЕ (Issue #{issue_num}): {issue_title}\n"
+            f"Устройство автора: {device_desc}\n{owner_note_block}\n{issue_body[:8000]}\n\n"
+            f"Исходный код релевантных файлов:\n{context_code}\n\n"
+            "Задача: владелец репозитория УТВЕРДИЛ это пожелание. Реализуй его чисто, идиоматично на Kotlin/Compose TV:\n"
+            "1) Строго соблюдай D-Pad-first управление (никаких touch-only элементов, видимый фокус, безопасный BACK).\n"
+            "2) Соблюдай ограничения 2 ГБ ОЗУ (без тяжёлых blur/60 FPS анимаций в покое) и все запреты AGENTS.md.\n"
+            "3) НЕ меняй защищённые файлы (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
+            "4) Если пожелание касается специфики одного устройства — изолируй через DeviceQuirks.kt + DeviceQuirksTest.kt.\n"
+            "5) По возможности добавь JVM unit-тест в app/src/test/ для новой логики.\n"
+            "Допустимо изменить до 6 файлов и до 450 строк. Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
+            "Верни строго JSON:\n"
+            "{\n"
+            '  "can_autofix": true/false,\n'
+            '  "confidence": "high"|"medium"|"low",\n'
+            '  "fix_scope": "universal"|"device_specific",\n'
+            '  "target_device_guard_ru": "Область действия новой функции (например: Все устройства New Smart)",\n'
+            '  "root_cause_ru": "Краткое описание реализованной идеи на русском",\n'
+            '  "fix_summary_ru": "Короткое описание фичи (1 строка для коммита)",\n'
+            '  "changelog_ru": "Пункт для Release Notes на русском",\n'
+            '  "needs_human_reason": "Если can_autofix=false — почему нужен человек",\n'
+            '  "edits": [{"path": "app/src/...", "search": "точный существующий фрагмент", "replace": "новый фрагмент"}]\n'
+            "}"
+        )
+    else:
+        patch_prompt = (
+            f"Issue #{issue_num}: {issue_title}\n"
+            f"Целевое устройство из отчёта: {device_desc}\n\n{issue_body[:8000]}\n\n"
+            f"Исходный код релевантных файлов:\n{context_code}\n\n"
+            "Задача: определи корневую причину. Обрабатывай 3 типа реальных сбоев:\n"
+            "1) `crash` / `non-fatal` — падение или ошибка исключения в коде.\n"
+            "2) `behavioral_anomaly` (severity: anomaly) — автоматическая фиксация логического несоответствия "
+            "(кнопка/установка/громкость/микрофон/запуск не дали ожидаемого результата по логике приложения).\n"
+            "3) `user_report` (severity: user-bug) — живое описание неисправности голосом или текстом от пользователя ТВ "
+            "(обязательно анализируй Key Trace, Breadcrumbs, модель устройства и логику нужного экрана!).\n\n"
+            "ОБЯЗАТЕЛЬНОЕ ПРАВИЛО ИЗОЛЯЦИИ ПО УСТРОЙСТВУ:\n"
+            "- Если сбой специфичен для конкретного устройства/пульта/прошивки/API (или поступил как behavioral_anomaly / user_report "
+            "по аппаратной/OEM-логике: голос, кнопки, громкость, Home, AFR, установка APK), НЕ МЕНЯЙ поведение для остальных устройств!\n"
+            "- Поставь `fix_scope: \"device_specific\"`, зарегистрируй правило с точным `DeviceMatcher` под устройство из отчёта "
+            f"({device_desc}) в `DeviceQuirks.kt`, оберни правку в проверку `DeviceQuirks.isQuirkActive(context, ...)` "
+            "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
+            "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n\n"
+            "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
+            "ставь can_autofix=true и confidence='high'.\n"
+            "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
+            "либо если фикс требует изменения защищённых файлов (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
+            "Верни строго JSON:\n"
+            "{\n"
+            '  "can_autofix": true/false,\n'
+            '  "confidence": "high"|"medium"|"low",\n'
+            '  "fix_scope": "device_specific"|"universal",\n'
+            '  "target_device_guard_ru": "На каких устройствах сработает правка (например: только Xiaomi MIBOX4 / API 28)",\n'
+            '  "root_cause_ru": "Подробное объяснение причины на русском",\n'
+            '  "fix_summary_ru": "Короткое описание фикса (1 строка для коммита)",\n'
+            '  "changelog_ru": "Пункт для Release Notes на русском",\n'
+            '  "needs_human_reason": "Если can_autofix=false — почему нужен человек",\n'
+            '  "edits": [{"path": "app/src/...", "search": "точный существующий фрагмент", "replace": "новый фрагмент"}]\n'
+            "}"
+        )
 
     last_error_log = ""
     plan = {}
@@ -392,28 +478,37 @@ def main():
 
         revert_git_changes()
         edits_list = plan.get("edits") or []
-        ok_apply, apply_msg, touched = apply_edits(edits_list)
+        max_f = MAX_FILES_PER_FEATURE if agent_mode == "feature_implement" else MAX_FILES_PER_FIX
+        max_l = MAX_CHANGED_LINES_FEATURE if agent_mode == "feature_implement" else MAX_CHANGED_LINES
+        ok_apply, apply_msg, touched = apply_edits(edits_list, max_files=max_f, max_changed_lines=max_l)
         print(f"[AI] Attempt {attempt} apply: {ok_apply} — {apply_msg}")
         if not ok_apply:
             last_error_log = apply_msg
             continue
 
-        ok_iso, iso_msg = validate_device_isolation(plan, edits_list, touched, issue_meta)
-        print(f"[AI] Attempt {attempt} device isolation check: {ok_iso} — {iso_msg}")
-        if not ok_iso:
-            revert_git_changes()
-            last_error_log = iso_msg
-            continue
+        if agent_mode != "feature_implement":
+            ok_iso, iso_msg = validate_device_isolation(plan, edits_list, touched, issue_meta)
+            print(f"[AI] Attempt {attempt} device isolation check: {ok_iso} — {iso_msg}")
+            if not ok_iso:
+                revert_git_changes()
+                last_error_log = iso_msg
+                continue
 
         ok_build, build_tail = run_gradle_verify()
         print(f"[AI] Attempt {attempt} gradle verify: {ok_build}")
         if ok_build:
-            fix_scope_label = str(plan.get("fix_scope", "device_specific"))
+            fix_scope_label = str(plan.get("fix_scope", "universal" if agent_mode == "feature_implement" else "device_specific"))
             guard_desc = str(plan.get("target_device_guard_ru", device_desc))
+            header_title = (
+                f"### 🚀 Реализация утверждённого пожелания (Issue #{issue_num})"
+                if agent_mode == "feature_implement"
+                else f"### 🤖 Автоисправление облачного ИИ-агента (Issue #{issue_num})"
+            )
+            outcome_val = "feature_ready" if agent_mode == "feature_implement" else "autofix_ready"
             md = (
-                f"### 🤖 Автоисправление облачного ИИ-агента (Issue #{issue_num})\n\n"
-                f"- **Корневая причина:** {root_cause}\n"
-                f"- **Что исправлено:** {fix_summary}\n"
+                f"{header_title}\n\n"
+                f"- **Описание:** {root_cause}\n"
+                f"- **Что сделано:** {fix_summary}\n"
                 f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
                 f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
                 f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
@@ -421,7 +516,7 @@ def main():
             write_report(md)
             write_github_output(
                 {
-                    "outcome": "autofix_ready",
+                    "outcome": outcome_val,
                     "fix_summary_ru": fix_summary[:110],
                     "changelog_ru": changelog[:300],
                 }

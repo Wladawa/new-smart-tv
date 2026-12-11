@@ -1980,27 +1980,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         showToast("🎙️ Записано: «$trimmed» — нажмите «ОТПРАВИТЬ ИИ-АГЕНТУ»")
     }
 
-    fun submitUserBugReport(description: String, symptomTag: String = "general") {
+    fun submitUserBugReport(
+        description: String,
+        symptomTag: String = "general",
+        isFeatureRequest: Boolean = false
+    ) {
         onUserInteraction()
         if (_uiState.value.isSendingDiagnostics) return
         _uiState.update {
             it.copy(
                 isSendingDiagnostics = true,
-                diagnosticsStatus = "⏳ Отправляю задачу облачному ИИ-агенту..."
+                diagnosticsStatus = if (isFeatureRequest) {
+                    "⏳ Отправляю идею на утверждение владельцу..."
+                } else {
+                    "⏳ Отправляю задачу облачному ИИ-агенту..."
+                }
             )
         }
         viewModelScope.launch {
             try {
-                val (ok, msg) = DiagnosticsReporter.sendUserBugReport(
-                    context = appContext,
-                    userDescription = description,
-                    symptomTag = symptomTag
-                )
+                val (ok, msg) = if (isFeatureRequest) {
+                    DiagnosticsReporter.sendFeatureRequest(
+                        context = appContext,
+                        ideaDescription = description,
+                        areaTag = symptomTag
+                    )
+                } else {
+                    DiagnosticsReporter.sendUserBugReport(
+                        context = appContext,
+                        userDescription = description,
+                        symptomTag = symptomTag
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         bugReportDraft = if (ok) "" else it.bugReportDraft,
                         diagnosticsStatus = DiagnosticsReporter.getLastUploadStatus(appContext)
-                            .ifBlank { if (ok) "Отправлено ИИ-агенту" else "В очереди" }
+                            .ifBlank { if (ok) "Отправлено" else "В очереди" }
                     )
                 }
                 showToast(msg)
@@ -2554,7 +2570,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return true
         }
 
-        // 6. Отправка жалобы о неисправности или диагностики в облако голосом
+        // 6. Пожелания / идеи новых функций от эксплуатанта (на утверждение владельцу)
+        if (cleanQuery.startsWith("пожелани") ||
+            cleanQuery.startsWith("предложени") ||
+            cleanQuery.startsWith("идея ") ||
+            cleanQuery.startsWith("идея для ") ||
+            cleanQuery.startsWith("добавь функц") ||
+            cleanQuery.startsWith("добавьте функц") ||
+            cleanQuery.startsWith("добавь в приложени") ||
+            cleanQuery.startsWith("добавьте в приложени") ||
+            cleanQuery.startsWith("хочу чтобы ") ||
+            cleanQuery.startsWith("хочу чтоб ") ||
+            cleanQuery.startsWith("сделай чтобы ") ||
+            cleanQuery.startsWith("сделайте чтобы ") ||
+            cleanQuery.startsWith("было бы удобно ")
+        ) {
+            replyAndSpeak(
+                "Записала ваше пожелание и отправила владельцу на утверждение. После одобрения облачный ИИ-агент реализует его и выпустит обновление.",
+                dismissAfter = true
+            )
+            submitUserBugReport(description = rawQuery, symptomTag = "voice_wish", isFeatureRequest = true)
+            return true
+        }
+
+        // 6b. Отправка жалобы о неисправности или диагностики в облако голосом
         if (cleanQuery.contains("сообщ") && (cleanQuery.contains("проблем") || cleanQuery.contains("ошибк") || cleanQuery.contains("неисправ") || cleanQuery.contains("баг")) ||
             cleanQuery.startsWith("не работает ") ||
             cleanQuery.startsWith("ошибка ") ||

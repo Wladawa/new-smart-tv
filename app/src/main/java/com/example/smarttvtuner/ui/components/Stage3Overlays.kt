@@ -389,11 +389,12 @@ fun ReportIssueOverlay(
     statusText: String?,
     onDraftChange: (String) -> Unit,
     onStartVoiceDescribe: () -> Unit,
-    onSubmitReport: (description: String, symptomTag: String) -> Unit,
+    onSubmitReport: (description: String, symptomTag: String, isFeatureRequest: Boolean) -> Unit,
     onBackToSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedTag by remember { mutableStateOf("general") }
+    var isFeatureMode by remember { mutableStateOf(false) }
+    var selectedTag by remember(isFeatureMode) { mutableStateOf("general") }
     var isEditingText by remember { mutableStateOf(false) }
     val voiceFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
@@ -425,6 +426,18 @@ fun ReportIssueOverlay(
         )
     }
 
+    val quickIdeas = remember {
+        listOf(
+            Triple("iptv", "📺 Новое в IPTV", "Хочу новую функцию во встроенном IPTV-плеере: "),
+            Triple("desktop", "🏠 Рабочий стол / полки", "Хочу улучшить главный экран или полки приложений: "),
+            Triple("voice", "🎙️ Голос и ИИ", "Хочу новую голосовую команду или сценарий ИИ: "),
+            Triple("remote", "🎮 Пульт и кнопки", "Хочу новое действие для кнопок пульта: "),
+            Triple("design", "✨ Дизайн / тема", "Хочу улучшить оформление или настройки экрана: ")
+        )
+    }
+
+    val activeChips = if (isFeatureMode) quickIdeas else quickSymptoms
+
     val panelShape = RoundedCornerShape(22.dp)
     Column(
         modifier = Modifier
@@ -438,22 +451,47 @@ fun ReportIssueOverlay(
             .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
             .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
+        // Переключатель режима: Сбой (автофикс) / Идея (соразработка с утверждением владельца)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Stage3Button(
+                text = if (!isFeatureMode) "✓ 🐞 Сообщить о сбое" else "🐞 Сообщить о сбое",
+                onClick = { isFeatureMode = false }
+            )
+            Stage3Button(
+                text = if (isFeatureMode) "✓ 💡 Предложить идею (соавтор)" else "💡 Предложить идею (соавтор)",
+                onClick = { isFeatureMode = true }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "🐞 Сообщить о неисправности ИИ-агенту",
+            text = if (isFeatureMode) {
+                "💡 Пожелание новой функции (ИИ-разработчик)"
+            } else {
+                "🐞 Сообщить о неисправности ИИ-агенту"
+            },
             color = Color.White,
-            fontSize = 21.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Опишите голосом или текстом, что не сработало — приложатся логи, коды нажатых кнопок и параметры ТВ. Облачный ИИ-агент разберёт проблему и выпустит фикс в обновлении.",
-            color = Color(0xFF93C5FD),
+            text = if (isFeatureMode) {
+                "Надиктуйте или напишите, какую функцию добавить в New Smart. ИИ-архитектор составит план, а после утверждения владельцем реализует идею и выпустит обновление."
+            } else {
+                "Опишите голосом или текстом, что не сработало — приложатся логи, коды нажатых кнопок и параметры ТВ. Фикс изолируется под ваше устройство."
+            },
+            color = if (isFeatureMode) Color(0xFFFDE68A) else Color(0xFF93C5FD),
             fontSize = 13.5.sp
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Быстрый выбор симптома (по желанию):",
+            text = if (isFeatureMode) "Раздел улучшения (по желанию):" else "Быстрый выбор симптома (по желанию):",
             color = GlassColors.TextSecondary,
             fontSize = 13.sp
         )
@@ -462,12 +500,12 @@ fun ReportIssueOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(items = quickSymptoms, key = { it.first }) { (tag, chipLabel, templateText) ->
+            items(items = activeChips, key = { "${isFeatureMode}_${it.first}" }) { (tag, chipLabel, templateText) ->
                 Stage3Button(
                     text = if (selectedTag == tag) "✓ $chipLabel" else chipLabel,
                     onClick = {
                         selectedTag = tag
-                        if (draftText.isBlank() || quickSymptoms.any { it.third == draftText }) {
+                        if (draftText.isBlank() || quickSymptoms.any { it.third == draftText } || quickIdeas.any { it.third == draftText }) {
                             onDraftChange(templateText)
                         }
                     }
@@ -487,7 +525,11 @@ fun ReportIssueOverlay(
             ) {
                 if (draftText.isEmpty()) {
                     Text(
-                        text = "Например: при нажатии микрофона в IPTV ничего не происходит...",
+                        text = if (isFeatureMode) {
+                            "Например: добавьте таймер выключения в IPTV на 30 и 60 минут..."
+                        } else {
+                            "Например: при нажатии микрофона в IPTV ничего не происходит..."
+                        },
                         color = GlassColors.TextSecondary,
                         fontSize = 14.5.sp
                     )
@@ -511,7 +553,13 @@ fun ReportIssueOverlay(
             }
         } else {
             Stage3OptionRow(
-                text = if (draftText.isNotBlank()) "✏️ $draftText" else "⌨️ Нажмите OK, чтобы ввести описание текстом...",
+                text = if (draftText.isNotBlank()) {
+                    "✏️ $draftText"
+                } else if (isFeatureMode) {
+                    "⌨️ Нажмите OK, чтобы написать пожелание текстом..."
+                } else {
+                    "⌨️ Нажмите OK, чтобы ввести описание текстом..."
+                },
                 onClick = { isEditingText = true }
             )
         }
@@ -533,18 +581,24 @@ fun ReportIssueOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Stage3Button(
-                text = if (isListening) "🎙️ СЛУШАЮ..." else "🎙️ ОПИСАТЬ ГОЛОСОМ",
+                text = if (isListening) "🎙️ СЛУШАЮ..." else if (isFeatureMode) "🎙️ НАДИКТОВАТЬ ИДЕЮ" else "🎙️ ОПИСАТЬ ГОЛОСОМ",
                 onClick = onStartVoiceDescribe,
                 modifier = Modifier.focusRequester(voiceFocus)
             )
             Stage3Button(
-                text = if (isSending) "⏳ ОТПРАВЛЯЮ..." else "☁️ ОТПРАВИТЬ ИИ-АГЕНТУ",
+                text = if (isSending) {
+                    "⏳ ОТПРАВЛЯЮ..."
+                } else if (isFeatureMode) {
+                    "🚀 НА УТВЕРЖДЕНИЕ"
+                } else {
+                    "☁️ ОТПРАВИТЬ ИИ-АГЕНТУ"
+                },
                 onClick = {
                     val desc = draftText.trim().ifBlank {
-                        quickSymptoms.firstOrNull { it.first == selectedTag }?.third
-                            ?: "Пользователь сообщил о неисправности в New Smart"
+                        activeChips.firstOrNull { it.first == selectedTag }?.third
+                            ?: if (isFeatureMode) "Пользователь предложил улучшение New Smart" else "Пользователь сообщил о неисправности в New Smart"
                     }
-                    onSubmitReport(desc, selectedTag)
+                    onSubmitReport(desc, selectedTag, isFeatureMode)
                 },
                 modifier = Modifier.focusRequester(sendFocus)
             )

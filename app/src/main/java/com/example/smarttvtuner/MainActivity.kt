@@ -233,7 +233,9 @@ class MainActivity : ComponentActivity() {
                     onCheckSelfUpdate = viewModel::checkAndInstallSelfUpdate,
                     onOpenReportIssue = viewModel::openReportIssueOverlay,
                     onUpdateBugReportDraft = viewModel::updateBugReportDraft,
-                    onSubmitUserBugReport = viewModel::submitUserBugReport,
+                    onSubmitUserBugReport = { desc, tag, isFeature ->
+                        viewModel.submitUserBugReport(desc, tag, isFeature)
+                    },
                     onToggleAutoDiagnostics = viewModel::toggleAutoDiagnostics,
                     onOpenRemoteButtons = viewModel::openRemoteButtonsSetup,
                     onStartCaptureRemoteKey = viewModel::startCapturingRemoteKey,

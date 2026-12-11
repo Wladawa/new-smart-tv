@@ -3,10 +3,12 @@ name: Cloud AI Fixer & Autonomous OTA Release
 on:
   issues:
     types: [opened, labeled]
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       issue_number:
-        description: "Номер GitHub Issue для анализа и автофикса"
+        description: "Номер GitHub Issue для анализа / реализации"
         required: true
         type: string
       bypass_cooldown:
@@ -25,14 +27,27 @@ concurrency:
 
 jobs:
   diagnose-fix-and-release:
-    name: AI Diagnose, Patch, Test & Auto-Release OTA
+    name: AI Architect, Fixer, Feature Developer & Auto-Release OTA
     runs-on: ubuntu-latest
     if: >
       github.event_name == 'workflow_dispatch' ||
       (
-        contains(github.event.issue.labels.*.name, 'auto-bug') &&
+        github.event_name == 'issue_comment' &&
+        !github.event.issue.pull_request &&
+        github.event.sender.login == github.repository_owner &&
         !contains(github.event.issue.labels.*.name, 'ai-fixed') &&
-        !contains(github.event.issue.labels.*.name, 'ai-needs-human')
+        !contains(github.event.issue.labels.*.name, 'ai-implemented')
+      ) ||
+      (
+        github.event_name == 'issues' &&
+        (
+          contains(github.event.issue.labels.*.name, 'auto-bug') ||
+          contains(github.event.issue.labels.*.name, 'feature-request') ||
+          contains(github.event.issue.labels.*.name, 'cat:feature_request') ||
+          contains(github.event.issue.labels.*.name, 'approved')
+        ) &&
+        !contains(github.event.issue.labels.*.name, 'ai-fixed') &&
+        !contains(github.event.issue.labels.*.name, 'ai-implemented')
       )
 
     steps:
@@ -42,43 +57,110 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Load Issue metadata
+      - name: Load Issue metadata & determine Agent Mode (Owner Approval Gate)
         id: issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          SENDER_LOGIN: ${{ github.event.sender.login }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
           INPUT_ISSUE: ${{ github.event.inputs.issue_number }}
           EV_ISSUE_NUM: ${{ github.event.issue.number }}
           EV_ISSUE_TITLE: ${{ github.event.issue.title }}
           EV_ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           python3 - << 'PY'
-          import json, os, subprocess
+          import json, os, re, subprocess
 
-          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+          event_name = os.environ["EVENT_NAME"]
+          event_action = os.environ.get("EVENT_ACTION", "")
+          sender = os.environ.get("SENDER_LOGIN", "").strip().lower()
+          owner = os.environ.get("REPO_OWNER", "").strip().lower()
+          is_owner = bool(owner) and (sender == owner)
+
+          if event_name == "workflow_dispatch":
               num = os.environ["INPUT_ISSUE"].strip()
               raw = subprocess.check_output(
-                  ["gh", "issue", "view", num, "--json", "number,title,body"],
+                  ["gh", "issue", "view", num, "--json", "number,title,body,labels"],
                   text=True
               )
               data = json.loads(raw)
               title = data.get("title", "")
               body = data.get("body", "")
+              labels = [l["name"].lower() for l in (data.get("labels") or [])]
           else:
               num = os.environ["EV_ISSUE_NUM"]
               title = os.environ["EV_ISSUE_TITLE"]
               body = os.environ["EV_ISSUE_BODY"]
+              raw = subprocess.check_output(
+                  ["gh", "issue", "view", num, "--json", "labels"],
+                  text=True
+              )
+              labels = [l["name"].lower() for l in (json.loads(raw).get("labels") or [])]
+
+          is_feature = (
+              "feature-request" in labels
+              or "cat:feature_request" in labels
+              or "severity:feature" in labels
+              or title.startswith("[feature_request]")
+              or title.startswith("[💡")
+          )
+
+          comment_body = os.environ.get("COMMENT_BODY", "").strip()
+          added_label = os.environ.get("ADDED_LABEL", "").strip().lower()
+          approval_re = re.compile(r"(^|\s)(/approve|утверждаю|одобряю|принято|в работу|разрешаю)\b", re.IGNORECASE)
+
+          mode = "skip"
+          owner_comment_clean = ""
+
+          if event_name == "workflow_dispatch":
+              mode = "feature_implement" if is_feature else "bug_fix"
+          elif event_name == "issue_comment":
+              # ТОЛЬКО владелец репозитория может утвердить реализацию пожелания (или повторный запуск)
+              if is_owner and approval_re.search(comment_body):
+                  mode = "feature_implement" if is_feature else "bug_fix"
+                  owner_comment_clean = comment_body
+                  subprocess.run(["gh", "issue", "edit", num, "--add-label", "approved"], check=False)
+                  subprocess.run(["gh", "issue", "edit", num, "--remove-label", "awaiting-approval"], check=False)
+                  subprocess.run(["gh", "issue", "edit", num, "--remove-label", "ai-needs-human"], check=False)
+              else:
+                  mode = "skip"
+          elif event_name == "issues":
+              if event_action == "labeled":
+                  if added_label == "approved" and is_owner:
+                      mode = "feature_implement" if is_feature else "bug_fix"
+                      subprocess.run(["gh", "issue", "edit", num, "--remove-label", "awaiting-approval"], check=False)
+                      subprocess.run(["gh", "issue", "edit", num, "--remove-label", "ai-needs-human"], check=False)
+                  else:
+                      mode = "skip"
+              elif event_action == "opened":
+                  if is_feature:
+                      # Новое пожелание от пользователя: НИКОГДА не кодим без утверждения владельца!
+                      mode = "feature_proposal"
+                  elif "ai-needs-human" in labels:
+                      mode = "skip"
+                  else:
+                      mode = "bug_fix"
+
+          print(f"[GATE] event={event_name}/{event_action} is_owner={is_owner} is_feature={is_feature} -> mode={mode}")
 
           with open("/tmp/issue_title.txt", "w", encoding="utf-8") as f:
               f.write(title)
           with open("/tmp/issue_body.txt", "w", encoding="utf-8") as f:
               f.write(body)
+          with open("/tmp/owner_comment.txt", "w", encoding="utf-8") as f:
+              f.write(owner_comment_clean)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"number={num}\n")
+              out.write(f"mode={mode}\n")
           PY
 
-      - name: Check OTA release cooldown (max 1 auto-release per 2h)
+      - name: Check OTA release cooldown (max 1 auto-release per 2h for auto-bugs)
         id: cooldown
+        if: steps.issue.outputs.mode == 'bug_fix'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BYPASS: ${{ github.event.inputs.bypass_cooldown || 'false' }}
@@ -88,7 +170,7 @@ jobs:
 
           if os.environ.get("BYPASS", "false").lower() == "true":
               print("Cooldown bypassed manually")
-              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                   out.write("blocked=false\n")
               raise SystemExit(0)
 
@@ -103,28 +185,28 @@ jobs:
                   age_min = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60.0
                   print(f"Latest release {items[0]['tagName']} age: {age_min:.1f} min")
                   if age_min < 120:
-                      with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                      with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                           out.write("blocked=true\n")
                       raise SystemExit(0)
           except Exception as e:
               print("Release list check skipped:", e)
 
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write("blocked=false\n")
           PY
 
       - name: Defer if cooldown active
-        if: steps.cooldown.outputs.blocked == 'true'
+        if: steps.issue.outputs.mode == 'bug_fix' && steps.cooldown.outputs.blocked == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue.outputs.number }}
         run: |
-          gh issue comment "$ISSUE_NUM" --body "⏳ С последнего OTA-релиза прошло меньше 2 часов. Автовыпуск отложен (защита от цикла релизов). Можно запустить вручную через **Actions → Cloud AI Fixer** с номером #$ISSUE_NUM."
+          gh issue comment "$ISSUE_NUM" --body "⏳ С последнего OTA-релиза прошло меньше 2 часов. Автовыпуск отложен (защита от цикла релизов). Можно запустить немедленно комментарием \`/approve\` или через **Actions → Cloud AI Fixer** с номером #$ISSUE_NUM."
           gh issue edit "$ISSUE_NUM" --add-label "ai-cooldown" || true
           exit 0
 
       - name: Setup JDK 21 & Android Gradle cache
-        if: steps.cooldown.outputs.blocked != 'true'
+        if: (steps.issue.outputs.mode == 'bug_fix' && steps.cooldown.outputs.blocked != 'true') || steps.issue.outputs.mode == 'feature_implement'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -132,7 +214,7 @@ jobs:
           cache: gradle
 
       - name: Restore release keystore & local.properties from Secrets
-        if: steps.cooldown.outputs.blocked != 'true'
+        if: (steps.issue.outputs.mode == 'bug_fix' && steps.cooldown.outputs.blocked != 'true') || steps.issue.outputs.mode == 'feature_implement'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -159,23 +241,35 @@ jobs:
           EOF
           chmod +x gradlew
 
-      - name: Run Cloud AI Fixer (Gemini + Gradle Verify)
-        if: steps.cooldown.outputs.blocked != 'true'
+      - name: Run Cloud AI Agent (Architect / Fixer / Approved Feature Developer)
+        if: steps.issue.outputs.mode != 'skip' && steps.cooldown.outputs.blocked != 'true'
         id: fixer
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.DEFAULT_GEMINI_API_KEY }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
+          AGENT_MODE: ${{ steps.issue.outputs.mode }}
         run: |
           export ISSUE_TITLE="$(cat /tmp/issue_title.txt)"
           export ISSUE_BODY="$(cat /tmp/issue_body.txt)"
+          export OWNER_COMMENT="$(cat /tmp/owner_comment.txt)"
           python3 cloud/ai-fixer/fix_issue.py
 
+      - name: Post Feature Proposal (Awaiting Owner Approval)
+        if: steps.fixer.outputs.outcome == 'proposal_posted'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUM: ${{ steps.issue.outputs.number }}
+        run: |
+          gh issue comment "$ISSUE_NUM" --body-file fixer_report.md
+          gh issue edit "$ISSUE_NUM" --add-label "feature-request" --add-label "awaiting-approval" || true
+
       - name: Auto-bump version, rebuild signed APK & publish OTA Release
-        if: steps.cooldown.outputs.blocked != 'true' && steps.fixer.outputs.outcome == 'autofix_ready'
+        if: steps.fixer.outputs.outcome == 'autofix_ready' || steps.fixer.outputs.outcome == 'feature_ready'
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue.outputs.number }}
+          OUTCOME: ${{ steps.fixer.outputs.outcome }}
           FIX_SUMMARY: ${{ steps.fixer.outputs.fix_summary_ru }}
           CHANGELOG_RU: ${{ steps.fixer.outputs.changelog_ru }}
         run: |
@@ -192,16 +286,26 @@ jobs:
           git config user.name "New Smart Cloud Agent"
           git config user.email "cloud-agent@users.noreply.github.com"
           git add app/src app/build.gradle.kts
-          git commit -m "fix(#${ISSUE_NUM}): ${FIX_SUMMARY} (v${new_version}) [skip ci]"
+          if [ "$OUTCOME" = "feature_ready" ]; then
+            COMMIT_PREFIX="feat"
+            RELEASE_SECTION="### 💡 Новая функция (утверждена владельцем и реализована ИИ-агентом)"
+            DONE_LABEL="ai-implemented"
+          else
+            COMMIT_PREFIX="fix"
+            RELEASE_SECTION="### Что исправлено облачным ИИ-агентом"
+            DONE_LABEL="ai-fixed"
+          fi
+          git commit -m "${COMMIT_PREFIX}(#${ISSUE_NUM}): ${FIX_SUMMARY} (v${new_version}) [skip ci]"
           git push origin main
 
           cat > /tmp/release_notes.md << EOF
           Автоматический релиз **New Smart ${new_tag}** (\`versionCode = ${new_version_code}\`, подписан постоянным ключом \`Wladawa\`).
 
-          ### Что исправлено облачным ИИ-агентом
-          - ${CHANGELOG_RU} (Fixes #${ISSUE_NUM})
+          ${RELEASE_SECTION}
+          - ${CHANGELOG_RU} (Closes #${ISSUE_NUM})
 
           ### Проверки перед публикацией
+          - \`DeviceQuirks isolation\` ✅
           - \`testDebugUnitTest\` ✅
           - \`lintVitalRelease\` ✅
           - \`assembleRelease\` (R8 + подпись \`Wladawa\`) ✅
@@ -217,11 +321,11 @@ jobs:
           echo "🚀 **Выпущено OTA-обновление [${new_tag}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${new_tag})** — телевизоры автоматически получат его при следующем включении или через **Настройки → Проверить обновление**." >> /tmp/comment.md
 
           gh issue comment "$ISSUE_NUM" --body-file /tmp/comment.md
-          gh issue edit "$ISSUE_NUM" --add-label "ai-fixed" || true
+          gh issue edit "$ISSUE_NUM" --add-label "$DONE_LABEL" --remove-label "awaiting-approval" || true
           gh issue close "$ISSUE_NUM"
 
       - name: Report needs_human diagnosis on Issue
-        if: steps.cooldown.outputs.blocked != 'true' && steps.fixer.outputs.outcome != 'autofix_ready'
+        if: steps.issue.outputs.mode != 'skip' && steps.cooldown.outputs.blocked != 'true' && steps.fixer.outputs.outcome != 'autofix_ready' && steps.fixer.outputs.outcome != 'feature_ready' && steps.fixer.outputs.outcome != 'proposal_posted'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue.outputs.number }}
@@ -229,11 +333,11 @@ jobs:
           if [ -f fixer_report.md ]; then
             gh issue comment "$ISSUE_NUM" --body-file fixer_report.md
           else
-            gh issue comment "$ISSUE_NUM" --body "⚠️ Облачный ИИ-агент завершил работу без автофикса — требуется проверка разработчиком."
+            gh issue comment "$ISSUE_NUM" --body "⚠️ Облачный ИИ-агент завершил работу без автовыпуска — требуется проверка разработчиком."
           fi
           gh issue edit "$ISSUE_NUM" --add-label "ai-needs-human" || true
 
       - name: Cleanup sensitive files
         if: always()
         run: |
-          rm -rf signing/ keystore.properties local.properties dist_release/ fixer_report.md /tmp/issue_*.txt /tmp/comment.md /tmp/release_notes.md
+          rm -rf signing/ keystore.properties local.properties dist_release/ fixer_report.md /tmp/issue_*.txt /tmp/owner_comment.txt /tmp/comment.md /tmp/release_notes.md

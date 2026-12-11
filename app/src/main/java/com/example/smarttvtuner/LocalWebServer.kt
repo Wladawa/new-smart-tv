@@ -189,11 +189,16 @@ class LocalWebServer(
                     )
                 }
                 method == "POST" && path == "/api/diagnostics_send" -> {
-                    val note = runCatching { JSONObject(body).optString("note", "") }.getOrDefault("").trim()
-                    val (ok, msg) = if (note.isNotBlank()) {
-                        DiagnosticsReporter.sendUserBugReport(context, note, "web_panel")
-                    } else {
-                        DiagnosticsReporter.sendManualDiagnosticSnapshot(context, "Отправка диагностики с телефона (:8080)")
+                    val json = runCatching { JSONObject(body) }.getOrNull()
+                    val note = json?.optString("note", "")?.trim().orEmpty()
+                    val reqType = json?.optString("type", "")?.trim()?.lowercase().orEmpty()
+                    val (ok, msg) = when {
+                        reqType == "feature" && note.isNotBlank() ->
+                            DiagnosticsReporter.sendFeatureRequest(context, note, "web_panel")
+                        note.isNotBlank() ->
+                            DiagnosticsReporter.sendUserBugReport(context, note, "web_panel")
+                        else ->
+                            DiagnosticsReporter.sendManualDiagnosticSnapshot(context, "Отправка диагностики с телефона (:8080)")
                     }
                     val safeMsg = msg.replace("\\", "\\\\").replace("\"", "\\\"")
                     responseBody = """{"ok":$ok,"status":"$safeMsg"}"""

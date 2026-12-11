@@ -282,6 +282,67 @@ object DiagnosticsReporter {
     }
 
     /**
+     * Отправляет пожелание / идею новой функции от пользователя-эксплуатанта на утверждение владельцу.
+     * Облачный ИИ-агент подготовит ТЗ, а к разработке и выпуску OTA приступит ТОЛЬКО после утверждения владельцем.
+     */
+    suspend fun sendFeatureRequest(
+        context: Context,
+        ideaDescription: String,
+        areaTag: String = "general"
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val cleanIdea = DiagnosticsSanitizer.redact(ideaDescription.trim(), 1200)
+            .ifBlank { "Пользователь предложил улучшение New Smart" }
+        val safeArea = areaTag.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "").ifBlank { "general" }
+        breadcrumb("USER_WISH", "[$safeArea] $cleanIdea")
+
+        // Уникальный fingerprint для каждого пожелания, чтобы разные идеи не объединялись в один Issue
+        val uniqueBucket = System.currentTimeMillis() / 60_000L
+        val fingerprint = DiagnosticsSanitizer.computeFingerprint(
+            category = "feature_request",
+            code = "wish_$safeArea",
+            stackTraceOrMessage = "$cleanIdea|$uniqueBucket"
+        )
+        val payload = buildReportJson(
+            ctx = context.applicationContext,
+            severity = "feature",
+            category = "feature_request",
+            code = "wish_$safeArea",
+            message = cleanIdea,
+            stackTrace = "",
+            fingerprint = fingerprint,
+            includeOwnLogcat = false,
+            extra = mapOf(
+                "request_type" to "feature_request",
+                "feature_area" to safeArea,
+                "user_wish" to cleanIdea,
+                "approval_required" to "true"
+            )
+        )
+        val jsonText = payload.toString(2)
+        runCatching {
+            File(context.filesDir, "last_diagnostics.json").writeText(jsonText, Charsets.UTF_8)
+        }
+
+        val endpoint = getEndpointUrl(context)
+        if (endpoint.isBlank()) {
+            saveLastUploadStatus("Идея сохранена локально (нет URL облака)")
+            return@withContext false to "Идея сохранена локально (укажите URL Cloudflare Worker в :8080)."
+        }
+
+        val (ok, reply) = postJsonToCloud(endpoint, getAppSecret(context), jsonText)
+        if (ok) {
+            val status = if (reply.isNotBlank()) "Идея отправлена на утверждение ($reply)" else "Идея отправлена на утверждение"
+            saveLastUploadStatus(status)
+            true to "💡 $status"
+        } else {
+            writePendingReport(context.applicationContext, "wish_${System.currentTimeMillis()}_$fingerprint.json", payload)
+            val status = "Идея в очереди ($reply)"
+            saveLastUploadStatus(status)
+            false to "⚠️ Нет связи ($reply) — идея в очереди и уйдёт автоматически."
+        }
+    }
+
+    /**
      * Записывает нефатальную неисправность (ошибка голоса, IPTV, ADB, deep-link, Accessibility)
      * с защитой от спама (дедупликация 6ч + лимит 5/сутки).
      */

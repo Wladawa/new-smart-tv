@@ -139,7 +139,7 @@ fun GlassOverlayHost(
     onCheckSelfUpdate: () -> Unit,
     onOpenReportIssue: () -> Unit,
     onUpdateBugReportDraft: (String) -> Unit,
-    onSubmitUserBugReport: (String, String) -> Unit,
+    onSubmitUserBugReport: (String, String, Boolean) -> Unit,
     onToggleAutoDiagnostics: () -> Unit,
     onOpenRemoteButtons: () -> Unit,
     onStartCaptureRemoteKey: () -> Unit,
@@ -967,9 +967,9 @@ private fun SettingsOverlay(
         }
         add(updateLabel to onCheckSelfUpdate)
         val diagLabel = if (!diagnosticsStatus.isNullOrBlank()) {
-            "🐞 Сообщить о проблеме (голос/текст) · $diagnosticsStatus"
+            "💡 Предложить идею / 🐞 Сбой · $diagnosticsStatus"
         } else {
-            "🐞 Сообщить о неисправности (голосом / текстом)"
+            "💡 Предложить идею / 🐞 Сообщить о сбое (ИИ-агент)"
         }
         add(diagLabel to onOpenReportIssue)
         add("⚙️ Система $osName (Wi-Fi, звук, экран)" to onOpenAndroidSettings)

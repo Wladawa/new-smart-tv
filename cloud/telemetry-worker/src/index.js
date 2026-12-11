@@ -234,9 +234,15 @@ export default {
     const model = redact(report.device?.model || "AndroidTV", 36);
     const code = redact(report.code || "fault", 48);
     const ver = redact(report.app_version || "?", 16);
+    const isFeature = category === "feature_request" || severity === "feature";
 
-    const title = `[${category}] ${code} — ${model} (v${ver})`;
-    const labels = ["auto-bug", `severity:${severity}`, `cat:${category}`];
+    const shortIdea = redact(report.message || code, 64).replace(/\s+/g, " ").trim();
+    const title = isFeature
+      ? `[💡 Пожелание] ${shortIdea} — ${model} (v${ver})`
+      : `[${category}] ${code} — ${model} (v${ver})`;
+    const labels = isFeature
+      ? ["feature-request", "awaiting-approval", "cat:feature_request"]
+      : ["auto-bug", `severity:${severity}`, `cat:${category}`];
     const issueBody = formatIssueBody(report);
 
     const createResp = await fetch(`https://api.github.com/repos/${repo}/issues`, {
