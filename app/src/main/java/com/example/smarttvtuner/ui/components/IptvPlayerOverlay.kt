@@ -35,9 +35,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,13 +55,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +79,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -86,6 +96,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
 import com.example.smarttvtuner.AfrManager
+import com.example.smarttvtuner.IptvAspectMode
+import com.example.smarttvtuner.IptvPlayerHelpers
+import com.example.smarttvtuner.IptvTrackOption
 import com.example.smarttvtuner.model.IptvCategoryTab
 import com.example.smarttvtuner.model.IptvChannel
 import com.example.smarttvtuner.model.IptvEpgNowNext
@@ -119,9 +132,20 @@ fun IptvPlayerOverlay(
     var dialogWindowRef by remember { mutableStateOf<Window?>(null) }
 
     var isGuideOpen by remember { mutableStateOf(true) }
+    var isQuickControlsOpen by remember { mutableStateOf(false) }
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var zapDigits by remember { mutableStateOf("") }
+    var zapFeedback by remember { mutableStateOf<String?>(null) }
+
     var showOsdBanner by remember { mutableStateOf(true) }
     var osdTriggerTick by remember { mutableIntStateOf(0) }
     var retryTick by remember { mutableIntStateOf(0) }
+    var autoReconnectAttempt by remember { mutableIntStateOf(0) }
+    var isAutoReconnecting by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(IptvAspectMode.FIT) }
+    var audioTracks by remember { mutableStateOf<List<IptvTrackOption>>(emptyList()) }
+    var subtitleTracks by remember { mutableStateOf<List<IptvTrackOption>>(emptyList()) }
 
     var isBuffering by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -135,8 +159,15 @@ fun IptvPlayerOverlay(
     val fullScreenFocus = remember { FocusRequester() }
     val firstChannelFocus = remember { FocusRequester() }
     val errorNextFocus = remember { FocusRequester() }
+    val quickControlsFocus = remember { FocusRequester() }
+    val searchFieldFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     val channelListState = rememberLazyListState()
     val categoryListState = rememberLazyListState()
+
+    val filteredChannels by remember(channels, searchQuery) {
+        derivedStateOf { IptvPlayerHelpers.filterChannelsIndexed(channels, searchQuery) }
+    }
 
     // Адаптивный буфер ExoPlayer под класс железа устройства (LOW_RAM / MID_RANGE / HIGH_END) + нативный Media3 AFR
     val exoPlayer = remember(context) {
@@ -205,17 +236,64 @@ fun IptvPlayerOverlay(
             return 0f
         }
 
+        fun extractMediaTracks(tracks: Tracks) {
+            val foundAudio = mutableListOf<IptvTrackOption>()
+            val foundSubs = mutableListOf<IptvTrackOption>()
+            tracks.groups.forEachIndexed { gIdx, group ->
+                when (group.type) {
+                    C.TRACK_TYPE_AUDIO -> {
+                        for (tIdx in 0 until group.length) {
+                            if (!group.isTrackSupported(tIdx)) continue
+                            val fmt = group.getTrackFormat(tIdx)
+                            foundAudio.add(
+                                IptvTrackOption(
+                                    groupIndex = gIdx,
+                                    trackIndex = tIdx,
+                                    label = IptvPlayerHelpers.formatTrackLabel(
+                                        fmt.language, fmt.label, fmt.channelCount, foundAudio.size + 1
+                                    ),
+                                    isSelected = group.isTrackSelected(tIdx)
+                                )
+                            )
+                        }
+                    }
+                    C.TRACK_TYPE_TEXT -> {
+                        for (tIdx in 0 until group.length) {
+                            if (!group.isTrackSupported(tIdx)) continue
+                            val fmt = group.getTrackFormat(tIdx)
+                            foundSubs.add(
+                                IptvTrackOption(
+                                    groupIndex = gIdx,
+                                    trackIndex = tIdx,
+                                    label = IptvPlayerHelpers.formatTrackLabel(
+                                        fmt.language, fmt.label, 0, foundSubs.size + 1
+                                    ),
+                                    isSelected = group.isTrackSelected(tIdx)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            audioTracks = foundAudio
+            subtitleTracks = foundSubs
+        }
+
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
                     playbackError = null
+                    autoReconnectAttempt = 0
+                    isAutoReconnecting = false
+                    extractMediaTracks(exoPlayer.currentTracks)
                     val fps = extractSelectedVideoFps(exoPlayer.currentTracks)
                     if (fps > 1f) detectedVideoFps = fps
                 }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                extractMediaTracks(tracks)
                 val fps = extractSelectedVideoFps(tracks)
                 if (fps > 1f) {
                     detectedVideoFps = fps
@@ -244,6 +322,18 @@ fun IptvPlayerOverlay(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
+                val isTransient = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                if (isTransient && autoReconnectAttempt < 3) {
+                    autoReconnectAttempt += 1
+                    isAutoReconnecting = true
+                    playbackError = null
+                    return
+                }
+                isAutoReconnecting = false
                 playbackError = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
@@ -264,16 +354,100 @@ fun IptvPlayerOverlay(
         }
     }
 
-    // Переключение потока при смене канала или ручном повторе
+    // Умное автопереподключение при кратковременном обрыве Wi-Fi (2.5с -> 4.5с -> 7.0с)
+    LaunchedEffect(isAutoReconnecting, autoReconnectAttempt) {
+        if (isAutoReconnecting && autoReconnectAttempt in 1..3) {
+            delay(IptvPlayerHelpers.reconnectDelayMs(autoReconnectAttempt))
+            if (isAutoReconnecting) {
+                retryTick++
+            }
+        }
+    }
+
+    // Автоматический переход на канал после набора цифр 0-9 с пульта (пауза 1.4 сек)
+    LaunchedEffect(zapDigits) {
+        if (zapDigits.isNotEmpty()) {
+            zapFeedback = null
+            delay(1400L)
+            val idx = IptvPlayerHelpers.resolveChannelIndexByNumber(channels.size, zapDigits)
+            val typed = zapDigits
+            zapDigits = ""
+            if (idx != null) {
+                onSelectChannel(channels[idx])
+                showOsdBanner = true
+                osdTriggerTick++
+            } else {
+                zapFeedback = "Канал #$typed не найден"
+            }
+        }
+    }
+
+    LaunchedEffect(zapFeedback) {
+        if (!zapFeedback.isNullOrBlank()) {
+            delay(1800L)
+            zapFeedback = null
+        }
+    }
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            delay(50)
+            runCatching { searchFieldFocus.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
+    fun cycleAudioTrack() {
+        val tracks = audioTracks
+        if (tracks.size <= 1) return
+        val curIdx = tracks.indexOfFirst { it.isSelected }.coerceAtLeast(0)
+        val next = tracks[(curIdx + 1) % tracks.size]
+        val group = exoPlayer.currentTracks.groups.getOrNull(next.groupIndex) ?: return
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(next.trackIndex)))
+            .build()
+    }
+
+    fun cycleSubtitleTrack() {
+        val tracks = subtitleTracks
+        if (tracks.isEmpty()) return
+        val curIdx = tracks.indexOfFirst { it.isSelected }
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (curIdx == tracks.lastIndex) {
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            val next = tracks[curIdx + 1]
+            val group = exoPlayer.currentTracks.groups.getOrNull(next.groupIndex) ?: return
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(next.trackIndex)))
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+
+    // Сброс счётчика автореконнекта при ручной смене канала
+    LaunchedEffect(currentChannel?.streamUrl) {
+        autoReconnectAttempt = 0
+        isAutoReconnecting = false
+        audioTracks = emptyList()
+        subtitleTracks = emptyList()
+    }
+
+    // Переключение потока при смене канала или ручном/авто повторе
     LaunchedEffect(currentChannel?.streamUrl, retryTick) {
         val channel = currentChannel ?: return@LaunchedEffect
         playbackError = null
-        videoQualityTag = ""
-        afrBadgeTag = ""
-        detectedVideoFps = 0f
+        if (!isAutoReconnecting) {
+            videoQualityTag = ""
+            afrBadgeTag = ""
+            detectedVideoFps = 0f
+            showOsdBanner = true
+            osdTriggerTick++
+        }
         isBuffering = true
-        showOsdBanner = true
-        osdTriggerTick++
 
         val headers = buildMap {
             if (!channel.referrer.isNullOrBlank()) {
@@ -308,17 +482,22 @@ fun IptvPlayerOverlay(
         }
     }
 
-    // Управление фокусом между полноэкранным плеером, ошибкой и списком каналов
-    LaunchedEffect(isGuideOpen, playbackError, channels.size) {
+    // Управление фокусом между полноэкранным плеером, быстрыми настройками, ошибкой и списком каналов
+    LaunchedEffect(isGuideOpen, isQuickControlsOpen, playbackError, channels.size) {
         delay(60)
         when {
+            isQuickControlsOpen -> {
+                runCatching { quickControlsFocus.requestFocus() }
+            }
             isGuideOpen -> {
-                val activeIdx = currentChannel?.let { cur -> channels.indexOfFirst { it.id == cur.id } } ?: -1
-                if (activeIdx >= 0) {
-                    channelListState.scrollToItem(activeIdx)
-                    delay(40)
+                if (!isSearchOpen) {
+                    val activeIdx = currentChannel?.let { cur -> filteredChannels.indexOfFirst { it.second.id == cur.id } } ?: -1
+                    if (activeIdx >= 0) {
+                        channelListState.scrollToItem(activeIdx)
+                        delay(40)
+                    }
+                    runCatching { firstChannelFocus.requestFocus() }
                 }
-                runCatching { firstChannelFocus.requestFocus() }
             }
             playbackError != null -> {
                 runCatching { errorNextFocus.requestFocus() }
@@ -359,9 +538,20 @@ fun IptvPlayerOverlay(
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val code = keyEvent.nativeKeyEvent.keyCode
 
-                    if (isGuideOpen) {
+                    if (isQuickControlsOpen) {
+                        if (code == AndroidKeyEvent.KEYCODE_BACK || code == AndroidKeyEvent.KEYCODE_MENU || code == AndroidKeyEvent.KEYCODE_INFO) {
+                            isQuickControlsOpen = false
+                            true
+                        } else {
+                            false
+                        }
+                    } else if (isGuideOpen) {
                         if (code == AndroidKeyEvent.KEYCODE_BACK) {
-                            if (currentChannel != null) {
+                            if (isSearchOpen) {
+                                isSearchOpen = false
+                                searchQuery = ""
+                                true
+                            } else if (currentChannel != null) {
                                 isGuideOpen = false
                                 true
                             } else {
@@ -372,24 +562,49 @@ fun IptvPlayerOverlay(
                             false
                         }
                     } else {
+                        val digit = IptvPlayerHelpers.keyCodeToDigit(code)
+                        if (digit != null) {
+                            zapDigits = if (zapDigits.length >= 3) digit.toString() else zapDigits + digit.toString()
+                            return@onPreviewKeyEvent true
+                        }
                         when (code) {
                             AndroidKeyEvent.KEYCODE_BACK -> {
-                                onClose()
+                                if (zapDigits.isNotEmpty()) {
+                                    zapDigits = ""
+                                } else {
+                                    onClose()
+                                }
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                             AndroidKeyEvent.KEYCODE_ENTER,
                             AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                if (playbackError == null) {
+                                if (zapDigits.isNotEmpty()) {
+                                    val idx = IptvPlayerHelpers.resolveChannelIndexByNumber(channels.size, zapDigits)
+                                    val typed = zapDigits
+                                    zapDigits = ""
+                                    if (idx != null) {
+                                        onSelectChannel(channels[idx])
+                                        showOsdBanner = true
+                                        osdTriggerTick++
+                                    } else {
+                                        zapFeedback = "Канал #$typed не найден"
+                                    }
+                                    true
+                                } else if (playbackError == null) {
                                     isGuideOpen = true
                                     true
                                 } else {
                                     false
                                 }
                             }
-                            AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                            AndroidKeyEvent.KEYCODE_MENU -> {
+                            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                                 isGuideOpen = true
+                                true
+                            }
+                            AndroidKeyEvent.KEYCODE_MENU,
+                            AndroidKeyEvent.KEYCODE_INFO -> {
+                                isQuickControlsOpen = true
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_CHANNEL_UP,
@@ -458,14 +673,61 @@ fun IptvPlayerOverlay(
                     onRelease = { view ->
                         exoPlayer.clearVideoTextureView(view)
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .aspectRatio(videoAspectRatio)
+                    modifier = when (aspectMode) {
+                        IptvAspectMode.FIT -> Modifier
+                            .fillMaxSize()
+                            .aspectRatio(videoAspectRatio)
+                        IptvAspectMode.FILL_16_9 -> Modifier.fillMaxSize()
+                        IptvAspectMode.ZOOM_CINEMA -> Modifier
+                            .fillMaxSize()
+                            .aspectRatio(videoAspectRatio)
+                            .graphicsLayer {
+                                scaleX = 1.18f
+                                scaleY = 1.18f
+                            }
+                        IptvAspectMode.RATIO_4_3 -> Modifier
+                            .fillMaxSize()
+                            .aspectRatio(4f / 3f)
+                    }
                 )
             }
 
-        // 2. Индикатор буферизации по центру
-        if (isBuffering && playbackError == null && !isGuideOpen) {
+        // 1.5. Верхний правый бейдж ввода номера канала 0–9 (Numeric Zapping)
+        if (zapDigits.isNotEmpty() || !zapFeedback.isNullOrBlank()) {
+            val zapShape = RoundedCornerShape(16.dp)
+            val previewIdx = IptvPlayerHelpers.resolveChannelIndexByNumber(channels.size, zapDigits)
+            val previewName = previewIdx?.let { channels[it].name }.orEmpty()
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 28.dp, end = 36.dp)
+                    .clip(zapShape)
+                    .background(Color(0xDC0B1426))
+                    .border(1.5.dp, GlassColors.BorderFocused, zapShape)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = if (zapDigits.isNotEmpty()) "📺 #$zapDigits" else zapFeedback.orEmpty(),
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (previewName.isNotBlank()) {
+                        Text(
+                            text = previewName,
+                            color = Color(0xFF7DD3FC),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Индикатор буферизации / автопереподключения по центру
+        if ((isBuffering || isAutoReconnecting) && playbackError == null && !isGuideOpen && !isQuickControlsOpen) {
             val pillShape = RoundedCornerShape(16.dp)
             Box(
                 modifier = Modifier
@@ -476,7 +738,11 @@ fun IptvPlayerOverlay(
                     .padding(horizontal = 24.dp, vertical = 14.dp)
             ) {
                 Text(
-                    text = "⏳ Загрузка потока «${currentChannel?.name.orEmpty()}»...",
+                    text = if (isAutoReconnecting) {
+                        "🔄 Переподключение «${currentChannel?.name.orEmpty()}» ($autoReconnectAttempt/3)..."
+                    } else {
+                        "⏳ Загрузка потока «${currentChannel?.name.orEmpty()}»..."
+                    },
                     color = Color.White,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold
@@ -645,6 +911,21 @@ fun IptvPlayerOverlay(
                                     )
                                 }
                             }
+                            if (aspectMode.badge.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x38A855F7))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = aspectMode.badge,
+                                        color = Color(0xFFE9D5FF),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                             Text(
                                 text = ch.group,
                                 color = Color(0xFF94A3B8),
@@ -697,9 +978,9 @@ fun IptvPlayerOverlay(
                     }
 
                     Text(
-                        text = "OK: Каналы  ·  ↑↓: Канал  ·  →: ★",
+                        text = "OK: Каналы · 0–9: Номер · MENU: Звук/Зум · →: ★",
                         color = Color(0xFFCBD5E1),
-                        fontSize = 13.sp
+                        fontSize = 12.5.sp
                     )
                 }
             }
@@ -752,20 +1033,36 @@ fun IptvPlayerOverlay(
                         )
                     }
                     IptvMiniIconButton(
+                        text = if (isSearchOpen) "🔍✓" else "🔍",
+                        onClick = {
+                            isSearchOpen = !isSearchOpen
+                            if (!isSearchOpen) searchQuery = ""
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    IptvMiniIconButton(
+                        text = "⚙",
+                        onClick = {
+                            isGuideOpen = false
+                            isQuickControlsOpen = true
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    IptvMiniIconButton(
                         text = if (afrEnabled) "AFR ✓" else "AFR",
                         onClick = onToggleAfr
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
                         text = "🔄",
                         onClick = onRefreshCurrentCategory
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
-                        text = "📱 M3U",
+                        text = "M3U",
                         onClick = onOpenQrPlaylistSetup
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
                         text = "✕",
                         onClick = onClose
@@ -797,7 +1094,75 @@ fun IptvPlayerOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Быстрый D-Pad поиск каналов по названию, группе или номеру
+                if (isSearchOpen) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x480F172A))
+                                .border(1.5.dp, GlassColors.BorderFocused, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Поиск канала (название, спорт, номер)...",
+                                    color = GlassColors.TextSecondary,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                cursorBrush = SolidColor(GlassColors.AccentCyan),
+                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        keyboardController?.hide()
+                                        runCatching { firstChannelFocus.requestFocus() }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(searchFieldFocus)
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type == KeyEventType.KeyDown &&
+                                            ev.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                                        ) {
+                                            keyboardController?.hide()
+                                            runCatching { firstChannelFocus.requestFocus() }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IptvMiniIconButton(
+                                text = "✕",
+                                onClick = { searchQuery = "" }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Найдено: ${filteredChannels.size} из ${channels.size}",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
 
                 if (!statusMessage.isNullOrBlank()) {
                     Text(
@@ -823,7 +1188,7 @@ fun IptvPlayerOverlay(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                } else if (channels.isEmpty()) {
+                } else if (filteredChannels.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -832,16 +1197,22 @@ fun IptvPlayerOverlay(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "Список пуст",
+                                text = if (searchQuery.isNotBlank()) "По запросу «$searchQuery» ничего не найдено" else "Список пуст",
                                 color = Color.White,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             IptvGlassButton(
-                                text = "🔄 Обновить плейлист",
+                                text = if (searchQuery.isNotBlank()) "✕ Сбросить поиск" else "🔄 Обновить плейлист",
                                 isAccent = true,
-                                onClick = onRefreshCurrentCategory,
+                                onClick = {
+                                    if (searchQuery.isNotBlank()) {
+                                        searchQuery = ""
+                                    } else {
+                                        onRefreshCurrentCategory()
+                                    }
+                                },
                                 modifier = Modifier.focusRequester(firstChannelFocus)
                             )
                         }
@@ -857,15 +1228,21 @@ fun IptvPlayerOverlay(
                             .focusGroup()
                     ) {
                         itemsIndexed(
-                            items = channels,
-                            key = { _, ch -> ch.id },
+                            items = filteredChannels,
+                            key = { _, (_, ch) -> ch.id },
                             contentType = { _, _ -> "iptv_channel_row" }
-                        ) { index, channel ->
+                        ) { listIdx, (origNumber, channel) ->
                             val isPlaying = currentChannel?.id == channel.id
                             val isFav = channel.id in favoriteIds
-                            val isFocusAnchor = if (currentChannel != null) isPlaying else index == 0
+                            val isFocusAnchor = if (searchQuery.isNotBlank()) {
+                                listIdx == 0
+                            } else if (currentChannel != null) {
+                                isPlaying
+                            } else {
+                                listIdx == 0
+                            }
                             IptvChannelRow(
-                                number = index + 1,
+                                number = origNumber,
                                 channel = channel,
                                 epg = epgMap[channel.id],
                                 isPlaying = isPlaying,
@@ -873,6 +1250,8 @@ fun IptvPlayerOverlay(
                                 onClick = {
                                     onSelectChannel(channel)
                                     isGuideOpen = false
+                                    isSearchOpen = false
+                                    searchQuery = ""
                                 },
                                 onLongClick = { onToggleFavorite(channel) },
                                 modifier = if (isFocusAnchor) {
@@ -884,6 +1263,91 @@ fun IptvPlayerOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        // 6. Быстрая панель настроек потока (Масштаб, Аудиодорожка, Субтитры, AFR) — по кнопке MENU/INFO или ⚙
+        AnimatedVisibility(
+            visible = isQuickControlsOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 32.dp)
+        ) {
+            val ctrlShape = RoundedCornerShape(20.dp)
+            val activeAudio = audioTracks.firstOrNull { it.isSelected }?.label
+                ?: if (audioTracks.isEmpty()) "По умолчанию" else audioTracks.first().label
+            val activeSub = subtitleTracks.firstOrNull { it.isSelected }?.label ?: "Выкл"
+            val chNow = currentChannel
+            val isFavNow = chNow != null && chNow.id in favoriteIds
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .width(380.dp)
+                    .clip(ctrlShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xF00B1325), Color(0xF5070D1A))
+                        )
+                    )
+                    .border(1.2.dp, GlassColors.BorderSubtle, ctrlShape)
+                    .padding(18.dp)
+            ) {
+                Text(
+                    text = "⚙ Настройки эфира",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                IptvGlassButton(
+                    text = "📐 Масштаб: ${aspectMode.labelRu}",
+                    isAccent = true,
+                    onClick = {
+                        aspectMode = aspectMode.next()
+                        showOsdBanner = true
+                        osdTriggerTick++
+                    },
+                    modifier = Modifier.focusRequester(quickControlsFocus)
+                )
+                IptvGlassButton(
+                    text = if (audioTracks.size > 1) {
+                        "🔊 Аудио (${audioTracks.size}): $activeAudio"
+                    } else {
+                        "🔊 Аудио: $activeAudio"
+                    },
+                    onClick = { cycleAudioTrack() }
+                )
+                IptvGlassButton(
+                    text = if (subtitleTracks.isNotEmpty()) {
+                        "💬 Субтитры (${subtitleTracks.size}): $activeSub"
+                    } else {
+                        "💬 Субтитры: нет в потоке"
+                    },
+                    onClick = { cycleSubtitleTrack() }
+                )
+                IptvGlassButton(
+                    text = if (afrEnabled) "🎞️ Автофреймрейт (AFR): ВКЛ" else "🎞️ Автофреймрейт (AFR): ВЫКЛ",
+                    onClick = onToggleAfr
+                )
+                if (chNow != null) {
+                    IptvGlassButton(
+                        text = if (isFavNow) "★ Убрать из избранного" else "☆ Добавить в избранное",
+                        onClick = { onToggleFavorite(chNow) }
+                    )
+                }
+                IptvGlassButton(
+                    text = "📋 Список каналов и поиск",
+                    onClick = {
+                        isQuickControlsOpen = false
+                        isGuideOpen = true
+                    }
+                )
+                IptvGlassButton(
+                    text = "ЗАКРЫТЬ (BACK)",
+                    onClick = { isQuickControlsOpen = false }
+                )
             }
         }
         }
