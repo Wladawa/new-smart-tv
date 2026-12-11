@@ -1,0 +1,239 @@
+name: Cloud AI Fixer & Autonomous OTA Release
+
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Номер GitHub Issue для анализа и автофикса"
+        required: true
+        type: string
+      bypass_cooldown:
+        description: "Игнорировать 2-часовой cooldown между авторелизами"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: cloud-ai-fixer
+  cancel-in-progress: false
+
+jobs:
+  diagnose-fix-and-release:
+    name: AI Diagnose, Patch, Test & Auto-Release OTA
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.issue.labels.*.name, 'auto-bug') &&
+        !contains(github.event.issue.labels.*.name, 'ai-fixed') &&
+        !contains(github.event.issue.labels.*.name, 'ai-needs-human')
+      )
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Load Issue metadata
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ISSUE: ${{ github.event.inputs.issue_number }}
+          EV_ISSUE_NUM: ${{ github.event.issue.number }}
+          EV_ISSUE_TITLE: ${{ github.event.issue.title }}
+          EV_ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - << 'PY'
+          import json, os, subprocess
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              num = os.environ["INPUT_ISSUE"].strip()
+              raw = subprocess.check_output(
+                  ["gh", "issue", "view", num, "--json", "number,title,body"],
+                  text=True
+              )
+              data = json.loads(raw)
+              title = data.get("title", "")
+              body = data.get("body", "")
+          else:
+              num = os.environ["EV_ISSUE_NUM"]
+              title = os.environ["EV_ISSUE_TITLE"]
+              body = os.environ["EV_ISSUE_BODY"]
+
+          with open("/tmp/issue_title.txt", "w", encoding="utf-8") as f:
+              f.write(title)
+          with open("/tmp/issue_body.txt", "w", encoding="utf-8") as f:
+              f.write(body)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"number={num}\n")
+          PY
+
+      - name: Check OTA release cooldown (max 1 auto-release per 2h)
+        id: cooldown
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BYPASS: ${{ github.event.inputs.bypass_cooldown || 'false' }}
+        run: |
+          python3 - << 'PY'
+          import datetime, json, os, subprocess
+
+          if os.environ.get("BYPASS", "false").lower() == "true":
+              print("Cooldown bypassed manually")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("blocked=false\n")
+              raise SystemExit(0)
+
+          try:
+              raw = subprocess.check_output(
+                  ["gh", "release", "list", "--limit", "1", "--json", "createdAt,tagName"],
+                  text=True
+              )
+              items = json.loads(raw)
+              if items:
+                  ts = datetime.datetime.fromisoformat(items[0]["createdAt"].replace("Z", "+00:00"))
+                  age_min = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60.0
+                  print(f"Latest release {items[0]['tagName']} age: {age_min:.1f} min")
+                  if age_min < 120:
+                      with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                          out.write("blocked=true\n")
+                      raise SystemExit(0)
+          except Exception as e:
+              print("Release list check skipped:", e)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("blocked=false\n")
+          PY
+
+      - name: Defer if cooldown active
+        if: steps.cooldown.outputs.blocked == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUM: ${{ steps.issue.outputs.number }}
+        run: |
+          gh issue comment "$ISSUE_NUM" --body "⏳ С последнего OTA-релиза прошло меньше 2 часов. Автовыпуск отложен (защита от цикла релизов). Можно запустить вручную через **Actions → Cloud AI Fixer** с номером #$ISSUE_NUM."
+          gh issue edit "$ISSUE_NUM" --add-label "ai-cooldown" || true
+          exit 0
+
+      - name: Setup JDK 21 & Android Gradle cache
+        if: steps.cooldown.outputs.blocked != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Restore release keystore & local.properties from Secrets
+        if: steps.cooldown.outputs.blocked != 'true'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEFAULT_GEMINI_API_KEY: ${{ secrets.DEFAULT_GEMINI_API_KEY }}
+          DIAGNOSTICS_ENDPOINT_URL: ${{ secrets.DIAGNOSTICS_ENDPOINT_URL }}
+          DIAGNOSTICS_APP_SECRET: ${{ secrets.DIAGNOSTICS_APP_SECRET }}
+        run: |
+          mkdir -p signing
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > signing/new_smart_release.jks
+            cat > keystore.properties << EOF
+          storeFile=signing/new_smart_release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          fi
+          cat > local.properties << EOF
+          DEFAULT_GEMINI_API_KEY=$DEFAULT_GEMINI_API_KEY
+          DIAGNOSTICS_ENDPOINT_URL=$DIAGNOSTICS_ENDPOINT_URL
+          DIAGNOSTICS_APP_SECRET=$DIAGNOSTICS_APP_SECRET
+          EOF
+          chmod +x gradlew
+
+      - name: Run Cloud AI Fixer (Gemini + Gradle Verify)
+        if: steps.cooldown.outputs.blocked != 'true'
+        id: fixer
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.DEFAULT_GEMINI_API_KEY }}
+          ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
+        run: |
+          export ISSUE_TITLE="$(cat /tmp/issue_title.txt)"
+          export ISSUE_BODY="$(cat /tmp/issue_body.txt)"
+          python3 cloud/ai-fixer/fix_issue.py
+
+      - name: Auto-bump version, rebuild signed APK & publish OTA Release
+        if: steps.cooldown.outputs.blocked != 'true' && steps.fixer.outputs.outcome == 'autofix_ready'
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUM: ${{ steps.issue.outputs.number }}
+          FIX_SUMMARY: ${{ steps.fixer.outputs.fix_summary_ru }}
+          CHANGELOG_RU: ${{ steps.fixer.outputs.changelog_ru }}
+        run: |
+          if [ ! -f signing/new_smart_release.jks ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret missing — cannot sign OTA APK!"
+            exit 1
+          fi
+          python3 cloud/ai-fixer/bump_version.py >> "$GITHUB_OUTPUT"
+          source <(grep -E '^(new_version|new_tag|new_version_code)=' "$GITHUB_OUTPUT" | tail -n 3)
+          ./gradlew testDebugUnitTest assembleRelease --console=plain
+          mkdir -p dist_release
+          cp app/build/outputs/apk/release/app-release.apk dist_release/New_Smart.apk
+
+          git config user.name "New Smart Cloud Agent"
+          git config user.email "cloud-agent@users.noreply.github.com"
+          git add app/src app/build.gradle.kts
+          git commit -m "fix(#${ISSUE_NUM}): ${FIX_SUMMARY} (v${new_version}) [skip ci]"
+          git push origin main
+
+          cat > /tmp/release_notes.md << EOF
+          Автоматический релиз **New Smart ${new_tag}** (\`versionCode = ${new_version_code}\`, подписан постоянным ключом \`Wladawa\`).
+
+          ### Что исправлено облачным ИИ-агентом
+          - ${CHANGELOG_RU} (Fixes #${ISSUE_NUM})
+
+          ### Проверки перед публикацией
+          - \`testDebugUnitTest\` ✅
+          - \`lintVitalRelease\` ✅
+          - \`assembleRelease\` (R8 + подпись \`Wladawa\`) ✅
+          EOF
+
+          gh release create "$new_tag" dist_release/New_Smart.apk \
+            --title "New Smart $new_tag" \
+            --notes-file /tmp/release_notes.md \
+            --target main
+
+          cat fixer_report.md > /tmp/comment.md
+          echo "" >> /tmp/comment.md
+          echo "🚀 **Выпущено OTA-обновление [${new_tag}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${new_tag})** — телевизоры автоматически получат его при следующем включении или через **Настройки → Проверить обновление**." >> /tmp/comment.md
+
+          gh issue comment "$ISSUE_NUM" --body-file /tmp/comment.md
+          gh issue edit "$ISSUE_NUM" --add-label "ai-fixed" || true
+          gh issue close "$ISSUE_NUM"
+
+      - name: Report needs_human diagnosis on Issue
+        if: steps.cooldown.outputs.blocked != 'true' && steps.fixer.outputs.outcome != 'autofix_ready'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUM: ${{ steps.issue.outputs.number }}
+        run: |
+          if [ -f fixer_report.md ]; then
+            gh issue comment "$ISSUE_NUM" --body-file fixer_report.md
+          else
+            gh issue comment "$ISSUE_NUM" --body "⚠️ Облачный ИИ-агент завершил работу без автофикса — требуется проверка разработчиком."
+          fi
+          gh issue edit "$ISSUE_NUM" --add-label "ai-needs-human" || true
+
+      - name: Cleanup sensitive files
+        if: always()
+        run: |
+          rm -rf signing/ keystore.properties local.properties dist_release/ fixer_report.md /tmp/issue_*.txt /tmp/comment.md /tmp/release_notes.md
