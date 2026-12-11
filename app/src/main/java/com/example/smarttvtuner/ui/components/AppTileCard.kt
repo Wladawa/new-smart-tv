@@ -99,17 +99,6 @@ fun AppTileCard(
                     if (state.isFocused) {
                         onFocused()
                     }
-                }
-                .onPreviewKeyEvent { keyEvent ->
-                    if (
-                        keyEvent.type == KeyEventType.KeyDown &&
-                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU
-                    ) {
-                        onLongClick()
-                        true
-                    } else {
-                        false
-                    }
                 },
             shape = ClickableSurfaceDefaults.shape(AppCardCornerShape),
             colors = ClickableSurfaceDefaults.colors(

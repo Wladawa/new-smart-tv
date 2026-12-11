@@ -396,6 +396,10 @@ fun LauncherScreen(
                 onStepChannel = onStepIptvChannel,
                 onToggleFavorite = onToggleIptvFavorite,
                 onOpenQrPlaylistSetup = onOpenQrKeys,
+                onVoiceKeyPressed = {
+                    onDismissOverlay()
+                    onStartVoice()
+                },
                 onClose = onDismissOverlay
             )
         }

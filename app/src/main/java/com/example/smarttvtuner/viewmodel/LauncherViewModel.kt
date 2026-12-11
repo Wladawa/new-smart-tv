@@ -889,7 +889,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
                     pendingAppListRefreshAfterInstall = true
-                    showToast("🔓 Разрешите установку для New Smart и нажмите «Установить» ещё раз")
+                    showToast("🔓 Включите «New Smart» в списке и нажмите НАЗАД — установка начнётся автоматически!")
                 }
                 ApkInstallOutcome.SIGNATURE_MISMATCH -> {
                     showToast("⚠️ Другая подпись APK — удалите старую версию ${item.title} и установите заново")
@@ -953,6 +953,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun onLauncherResumed() {
         refreshDefaultLauncherState()
         refreshUsbDrives()
+        adbManager.tryResumePendingSystemInstall()?.let { (_, msg) ->
+            pendingAppListRefreshAfterInstall = true
+            showToast(msg)
+        }
         if (pendingAppListRefreshAfterUninstall || pendingAppListRefreshAfterInstall) {
             pendingAppListRefreshAfterUninstall = false
             pendingAppListRefreshAfterInstall = false

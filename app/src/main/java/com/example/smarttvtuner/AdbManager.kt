@@ -255,46 +255,133 @@ class AdbManager(private val context: Context) {
         return null
     }
 
+    private data class PendingSystemInstall(
+        val apkFile: File,
+        val appTitle: String,
+        val packageName: String
+    )
+
+    @Volatile
+    private var pendingSystemInstall: PendingSystemInstall? = null
+
+    fun tryResumePendingSystemInstall(): Pair<Boolean, String>? {
+        val pending = pendingSystemInstall ?: return null
+        if (!pending.apkFile.exists() || pending.apkFile.length() < 64 * 1024L) {
+            pendingSystemInstall = null
+            return null
+        }
+        val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
+        if (!canInstall) return null
+
+        pendingSystemInstall = null
+        return try {
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pending.apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(installIntent)
+            recordInstalledPackage(pending.packageName)
+            true to "📦 Разрешение получено — открываю установщик ${pending.appTitle}!"
+        } catch (e: Exception) {
+            false to "⚠️ Не удалось открыть установщик ${pending.appTitle}: ${e.message ?: "ошибка"}"
+        }
+    }
+
+    private fun pickBestApkUrl(apkUrls: List<String>, abi: String, preferredKeyword: String): String? {
+        if (apkUrls.isEmpty()) return null
+        val kw = preferredKeyword.trim()
+        val matchingKw = if (kw.isNotEmpty()) apkUrls.filter { it.contains(kw, ignoreCase = true) } else apkUrls
+        val pool = matchingKw.ifEmpty { apkUrls }
+        return pool.firstOrNull { it.contains(abi, ignoreCase = true) }
+            ?: pool.firstOrNull { it.contains("universal", ignoreCase = true) }
+            ?: pool.firstOrNull {
+                !it.contains("arm64", true) &&
+                    !it.contains("armeabi", true) &&
+                    !it.contains("x86", true)
+            }
+            ?: pool.first()
+    }
+
+    private fun extractApkUrlsFromRelease(releaseObj: JSONObject): List<String> {
+        val assets = releaseObj.optJSONArray("assets") ?: return emptyList()
+        val urls = ArrayList<String>()
+        for (i in 0 until assets.length()) {
+            val item = assets.optJSONObject(i) ?: continue
+            val name = item.optString("name", "")
+            val url = item.optString("browser_download_url", "")
+            if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                urls.add(url)
+            }
+        }
+        return urls
+    }
+
     suspend fun resolveGithubApkUrl(repo: String, preferredKeyword: String = ""): String? =
         withContext(Dispatchers.IO) {
-            try {
-                val abi = Build.SUPPORTED_ABIS.firstOrNull()?.takeIf { it.isNotBlank() } ?: "armeabi-v7a"
-                val apiUrl = URL("https://api.github.com/repos/$repo/releases/latest")
-                val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+            val abi = Build.SUPPORTED_ABIS.firstOrNull()?.takeIf { it.isNotBlank() } ?: "armeabi-v7a"
+            val kw = preferredKeyword.trim()
+
+            // 1. Сначала пробуем /releases/latest
+            val latestApks = runCatching {
+                val conn = (URL("https://api.github.com/repos/$repo/releases/latest").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/vnd.github+json")
                     setRequestProperty("User-Agent", "SmartTVTuner-Android")
-                    connectTimeout = 15000
-                    readTimeout = 15000
+                    connectTimeout = 12_000
+                    readTimeout = 12_000
                 }
-                if (conn.responseCode != 200) return@withContext null
-
-                val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
-                val assets = JSONObject(jsonText).getJSONArray("assets")
-
-                val apkUrls = ArrayList<String>()
-                for (i in 0 until assets.length()) {
-                    val item = assets.getJSONObject(i)
-                    val name = item.getString("name")
-                    val url = item.getString("browser_download_url")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrls.add(url)
-                    }
+                try {
+                    if (conn.responseCode == 200) {
+                        val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
+                        extractApkUrlsFromRelease(JSONObject(jsonText))
+                    } else emptyList()
+                } finally {
+                    conn.disconnect()
                 }
-                if (apkUrls.isEmpty()) return@withContext null
+            }.getOrDefault(emptyList())
 
-                apkUrls.firstOrNull {
-                    it.contains(abi, ignoreCase = true) &&
-                            (preferredKeyword.isEmpty() || it.contains(preferredKeyword, ignoreCase = true))
-                } ?: apkUrls.firstOrNull {
-                    !it.contains("arm64", true) &&
-                            !it.contains("armeabi", true) &&
-                            !it.contains("x86", true) &&
-                            (preferredKeyword.isEmpty() || it.contains(preferredKeyword, ignoreCase = true))
-                } ?: apkUrls.first()
-            } catch (_: Exception) {
-                null
+            if (latestApks.isNotEmpty() && (kw.isEmpty() || latestApks.any { it.contains(kw, ignoreCase = true) })) {
+                return@withContext pickBestApkUrl(latestApks, abi, kw)
             }
+
+            // 2. Если /releases/latest вернул 404 или не содержит нужную ветку (например TorrServe MatriX),
+            // просматриваем последние 10 релизов репозитория.
+            val allReleaseApks = runCatching {
+                val conn = (URL("https://api.github.com/repos/$repo/releases?per_page=10").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "SmartTVTuner-Android")
+                    connectTimeout = 12_000
+                    readTimeout = 12_000
+                }
+                try {
+                    if (conn.responseCode == 200) {
+                        val arr = org.json.JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                        val collected = ArrayList<String>()
+                        for (i in 0 until arr.length()) {
+                            val rel = arr.optJSONObject(i) ?: continue
+                            val apks = extractApkUrlsFromRelease(rel)
+                            if (kw.isNotEmpty() && apks.any { it.contains(kw, ignoreCase = true) }) {
+                                return@runCatching apks
+                            }
+                            if (collected.isEmpty() && apks.isNotEmpty()) {
+                                collected.addAll(apks)
+                            }
+                        }
+                        collected
+                    } else emptyList()
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault(emptyList())
+
+            pickBestApkUrl(allReleaseApks.ifEmpty { latestApks }, abi, kw)
         }
 
     private fun cleanupStaleApkFiles(apkDir: File) {
@@ -435,67 +522,73 @@ class AdbManager(private val context: Context) {
 
             var keepForSystemInstaller = false
             try {
-                onStage?.invoke("⬇️ Скачиваю $appTitle...")
-                log.append("⬇️ Скачиваю $appTitle...\n")
+                val canReuseCachedApk = tempFile.exists() &&
+                    tempFile.length() >= 64 * 1024L &&
+                    (System.currentTimeMillis() - tempFile.lastModified()) < 15L * 60_000L
 
-                var currentUrl = downloadUrl
-                var redirects = 0
-                var conn: HttpURLConnection
+                if (!canReuseCachedApk) {
+                    onStage?.invoke("⬇️ Скачиваю $appTitle...")
+                    log.append("⬇️ Скачиваю $appTitle...\n")
 
-                while (true) {
-                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "SmartTVTuner-Android")
-                        connectTimeout = 15_000
-                        readTimeout = 25_000
-                    }
-                    val code = conn.responseCode
-                    if (code in 301..308 && redirects < 6) {
-                        val nextUrl = conn.getHeaderField("Location")
-                        conn.disconnect()
-                        if (nextUrl.isNullOrBlank()) break
-                        currentUrl = nextUrl
-                        redirects++
-                    } else {
-                        break
-                    }
-                }
+                    var currentUrl = downloadUrl
+                    var redirects = 0
+                    var conn: HttpURLConnection
 
-                if (conn.responseCode != 200) {
-                    val code = conn.responseCode
-                    conn.disconnect()
-                    log.append("❌ Ошибка скачивания $appTitle (HTTP $code).\n")
-                    return@withContext ApkInstallOutcome.FAILED
-                }
-
-                val deadlineMs = System.currentTimeMillis() + 90_000L
-                try {
-                    conn.inputStream.use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                if (System.currentTimeMillis() > deadlineMs) {
-                                    throw TimeoutException("Превышено время скачивания APK (90 с)")
-                                }
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                            }
-                            output.flush()
+                    while (true) {
+                        conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = false
+                            setRequestProperty("User-Agent", "SmartTVTuner-Android")
+                            connectTimeout = 15_000
+                            readTimeout = 25_000
+                        }
+                        val code = conn.responseCode
+                        if (code in 301..308 && redirects < 6) {
+                            val nextUrl = conn.getHeaderField("Location")
+                            conn.disconnect()
+                            if (nextUrl.isNullOrBlank()) break
+                            currentUrl = nextUrl
+                            redirects++
+                        } else {
+                            break
                         }
                     }
-                } finally {
-                    conn.disconnect()
-                }
 
-                if (!partFile.exists() || partFile.length() < 64 * 1024L) {
-                    log.append("❌ Скачанный файл $appTitle повреждён.\n")
-                    return@withContext ApkInstallOutcome.FAILED
-                }
-                if (tempFile.exists()) runCatching { tempFile.delete() }
-                if (!partFile.renameTo(tempFile)) {
-                    partFile.copyTo(tempFile, overwrite = true)
-                    runCatching { partFile.delete() }
+                    if (conn.responseCode != 200) {
+                        val code = conn.responseCode
+                        conn.disconnect()
+                        log.append("❌ Ошибка скачивания $appTitle (HTTP $code).\n")
+                        return@withContext ApkInstallOutcome.FAILED
+                    }
+
+                    val deadlineMs = System.currentTimeMillis() + 90_000L
+                    try {
+                        conn.inputStream.use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    if (System.currentTimeMillis() > deadlineMs) {
+                                        throw TimeoutException("Превышено время скачивания APK (90 с)")
+                                    }
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                }
+                                output.flush()
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+
+                    if (!partFile.exists() || partFile.length() < 64 * 1024L) {
+                        log.append("❌ Скачанный файл $appTitle повреждён.\n")
+                        return@withContext ApkInstallOutcome.FAILED
+                    }
+                    if (tempFile.exists()) runCatching { tempFile.delete() }
+                    if (!partFile.renameTo(tempFile)) {
+                        partFile.copyTo(tempFile, overwrite = true)
+                        runCatching { partFile.delete() }
+                    }
                 }
 
                 val sizeMb = ((tempFile.length() / (1024.0 * 1024.0)) * 10).toInt() / 10.0
@@ -520,6 +613,12 @@ class AdbManager(private val context: Context) {
                 // 2. Чистая нативная установка без ADB (FileProvider + системный установщик)
                 keepForSystemInstaller = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    pendingSystemInstall = PendingSystemInstall(
+                        apkFile = tempFile,
+                        appTitle = appTitle,
+                        packageName = defaultPackageName
+                    )
+                    VoiceButtonService.allowStockHomeTemporarily(context, 45_000L)
                     val permIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:${context.packageName}")
@@ -531,7 +630,7 @@ class AdbManager(private val context: Context) {
                         withContext(Dispatchers.Main) {
                             context.startActivity(permIntent)
                         }
-                        log.append("🔓 Разрешите установку для New Smart и нажмите «Установить» ещё раз.\n")
+                        log.append("🔓 Включите «New Smart» в списке и нажмите НАЗАД — установка начнётся автоматически!\n")
                         return@withContext ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION
                     }
                 }
@@ -657,9 +756,10 @@ class AdbManager(private val context: Context) {
         executeShell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT ${context.packageName}")
         executeShell("settings put secure assistant $myComponent")
 
-        // 3. Восстанавливаем системный движок распознавания голоса и права на микрофон
+        // 3. Восстанавливаем системный движок распознавания голоса и права на микрофон + установку APK
         executeShell("settings put secure voice_recognition_service $katnissRecognizer")
         executeShell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
+        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
 
         // 3.5. На Android 13/14 (Google TV / Xiaomi L50MB-APEU) снимаем блокировку ограниченных настроек,
         // чтобы AccessibilityService не сбрасывался системой после сторонней установки APK
@@ -1120,6 +1220,12 @@ class AdbManager(private val context: Context) {
                 // 2. На Google TV (Zero-ADB) и при недоступном ADB — системный установщик через FileProvider
                 keepForSystemInstaller = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    pendingSystemInstall = PendingSystemInstall(
+                        apkFile = tempFile,
+                        appTitle = "New Smart $targetTag",
+                        packageName = context.packageName
+                    )
+                    VoiceButtonService.allowStockHomeTemporarily(context, 45_000L)
                     val permIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:${context.packageName}")
@@ -1132,7 +1238,7 @@ class AdbManager(private val context: Context) {
                             context.startActivity(permIntent)
                         }
                         return@withContext ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION to
-                            "Разрешите установку для New Smart и повторите обновление"
+                            "Включите «New Smart» в списке и нажмите НАЗАД — обновление продолжится автоматически!"
                     }
                 }
 

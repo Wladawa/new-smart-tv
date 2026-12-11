@@ -1,5 +1,8 @@
 package com.example.smarttvtuner.ui.components
 
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.TextureView
 import android.view.ViewGroup
@@ -125,6 +128,7 @@ fun IptvPlayerOverlay(
     onStepChannel: (Int) -> Unit,
     onToggleFavorite: (IptvChannel) -> Unit,
     onOpenQrPlaylistSetup: () -> Unit,
+    onVoiceKeyPressed: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -527,7 +531,13 @@ fun IptvPlayerOverlay(
     ) {
         val dialogView = LocalView.current
         LaunchedEffect(dialogView) {
-            dialogWindowRef = (dialogView.parent as? DialogWindowProvider)?.window
+            dialogWindowRef = (dialogView.parent as? DialogWindowProvider)?.window?.also { win ->
+                win.volumeControlStream = AudioManager.STREAM_MUSIC
+            }
+        }
+
+        val audioManager = remember(context) {
+            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         }
 
         Box(
@@ -535,8 +545,46 @@ fun IptvPlayerOverlay(
                 .fillMaxSize()
                 .background(Color.Black)
                 .onPreviewKeyEvent { keyEvent ->
-                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val code = keyEvent.nativeKeyEvent.keyCode
+
+                    // 1. Кнопка микрофона / голосового поиска в IPTV (работает поверх видео, гида и меню!)
+                    val isVoiceKey = code == AndroidKeyEvent.KEYCODE_ASSIST ||
+                        code == AndroidKeyEvent.KEYCODE_VOICE_ASSIST ||
+                        code == AndroidKeyEvent.KEYCODE_SEARCH
+                    if (isVoiceKey) {
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                            exoPlayer.playWhenReady = false
+                            onVoiceKeyPressed()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+
+                    // 2. Прямая регулировка громкости в Dialog IPTV (критично для Mi Box 3/4 Android TV 9!)
+                    val isVolumeKey = code == AndroidKeyEvent.KEYCODE_VOLUME_UP ||
+                        code == AndroidKeyEvent.KEYCODE_VOLUME_DOWN ||
+                        code == AndroidKeyEvent.KEYCODE_VOLUME_MUTE
+                    if (isVolumeKey) {
+                        val am = audioManager
+                        if (am != null && !am.isVolumeFixed) {
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                when (code) {
+                                    AndroidKeyEvent.KEYCODE_VOLUME_UP ->
+                                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                                    AndroidKeyEvent.KEYCODE_VOLUME_DOWN ->
+                                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                                    AndroidKeyEvent.KEYCODE_VOLUME_MUTE -> {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                                        }
+                                    }
+                                }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        return@onPreviewKeyEvent false
+                    }
+
+                    if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
                     if (isQuickControlsOpen) {
                         if (code == AndroidKeyEvent.KEYCODE_BACK || code == AndroidKeyEvent.KEYCODE_MENU || code == AndroidKeyEvent.KEYCODE_INFO) {
