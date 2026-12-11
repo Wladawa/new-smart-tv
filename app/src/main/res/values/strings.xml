@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">New Smart</string>
+    <string name="accessibility_service_description">Закрепление New Smart главным экраном (перехват кнопки «Домой» и замена Google TV без ADB/Root) + голосовой поиск</string>
+</resources>

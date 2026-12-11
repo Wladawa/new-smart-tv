@@ -1,0 +1,448 @@
+package com.example.smarttvtuner.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import com.example.smarttvtuner.RemoteButtonBinding
+import com.example.smarttvtuner.RemoteButtonPolicy
+import com.example.smarttvtuner.model.TvAppItem
+import com.example.smarttvtuner.system.UsbDriveInfo
+import com.example.smarttvtuner.ui.theme.GlassColors
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun RemoteButtonsOverlay(
+    bindings: List<RemoteButtonBinding>,
+    isCapturing: Boolean,
+    capturedKeyCode: Int?,
+    isAccessibilityEnabled: Boolean,
+    quickApps: List<TvAppItem>,
+    onStartCapture: () -> Unit,
+    onCancelCapture: () -> Unit,
+    onSaveBinding: (keyCode: Int, actionId: String, actionLabel: String) -> Unit,
+    onRemoveBinding: (keyCode: Int) -> Unit,
+    onBackToSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedPresetKeyCode by remember(capturedKeyCode) { mutableStateOf(capturedKeyCode) }
+    val activeKeyCode = capturedKeyCode ?: selectedPresetKeyCode
+    val mainFocus = remember { FocusRequester() }
+    val actionFocus = remember { FocusRequester() }
+
+    LaunchedEffect(activeKeyCode, isCapturing) {
+        delay(60)
+        if (activeKeyCode != null) {
+            runCatching { actionFocus.requestFocus() }
+        } else {
+            runCatching { mainFocus.requestFocus() }
+        }
+    }
+
+    val panelShape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 480.dp, max = 720.dp)
+            .clip(panelShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
+                )
+            )
+            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        Text(
+            text = "🎮 Переназначение кнопок пульта",
+            color = Color.White,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (isAccessibilityEnabled) {
+                "Служба New Smart активна — перехватывает Netflix, Prime, Live TV и цветные кнопки поверх любых приложений."
+            } else {
+                "Подсказка: включите «Спец. возможности → New Smart», чтобы перехват работал поверх всех приложений."
+            },
+            color = if (isAccessibilityEnabled) Color(0xFF7DD3FC) else Color(0xFFFCD34D),
+            fontSize = 13.5.sp
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        when {
+            isCapturing -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x442563EB))
+                        .border(1.5.dp, GlassColors.BorderFocused, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "🎯 Нажмите любую кнопку на пульте",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Например: Netflix, Prime Video, Live TV, GUIDE или цветную кнопку.\nСистемные стрелки, OK, Назад, Домой и Громкость защищены.",
+                            color = GlassColors.TextSecondary,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Stage3Button(
+                        text = "ОТМЕНА",
+                        onClick = onCancelCapture,
+                        modifier = Modifier.focusRequester(mainFocus)
+                    )
+                }
+            }
+
+            activeKeyCode != null -> {
+                val keyLabel = RemoteButtonPolicy.describeKeyCode(activeKeyCode)
+                Text(
+                    text = "Выбрана кнопка: $keyLabel — выберите действие:",
+                    color = Color(0xFF93C5FD),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val actionChoices = remember(quickApps) {
+                    buildList {
+                        add(RemoteButtonPolicy.ACTION_LAUNCH_IPTV to "📺 Встроенное IPTV")
+                        add(RemoteButtonPolicy.ACTION_OPEN_LAMPA to "🎬 Открыть LAMPA (с прогревом TorrServe)")
+                        add(RemoteButtonPolicy.ACTION_OPEN_SMARTTUBE to "▶️ Открыть SmartTube / YouTube")
+                        add(RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE to "🎙️ ИИ-помощник (голосовой ввод)")
+                        add(RemoteButtonPolicy.ACTION_NEXT_WALLPAPER to "🖼️ Переключить HD-обои")
+                        add(RemoteButtonPolicy.ACTION_SLEEP_NOW to "🌙 Режим сна (ночные часы)")
+                        quickApps.take(10).forEach { app ->
+                            add("${RemoteButtonPolicy.ACTION_OPEN_APP_PREFIX}${app.packageName}" to "📦 Открыть: ${app.label}")
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    itemsIndexed(
+                        items = actionChoices,
+                        key = { _, (id, _) -> id }
+                    ) { idx, (actionId, actionLabel) ->
+                        Stage3OptionRow(
+                            text = actionLabel,
+                            onClick = {
+                                onSaveBinding(activeKeyCode, actionId, actionLabel)
+                                selectedPresetKeyCode = null
+                            },
+                            modifier = if (idx == 0) Modifier.focusRequester(actionFocus) else Modifier
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Stage3Button(
+                        text = "◄ НАЗАД К СПИСКУ",
+                        onClick = {
+                            selectedPresetKeyCode = null
+                            onCancelCapture()
+                        }
+                    )
+                }
+            }
+
+            else -> {
+                Stage3OptionRow(
+                    text = "➕ Нажать и переназначить кнопку пульта (Netflix, Prime, Live TV...)",
+                    highlighted = true,
+                    onClick = onStartCapture,
+                    modifier = Modifier.focusRequester(mainFocus)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Быстрый выбор стандартных кнопок:",
+                    color = GlassColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val quickPresets = remember {
+                    listOf(
+                        170 to "📺 Live TV",
+                        183 to "🔴 Красная",
+                        184 to "🟢 Зелёная",
+                        185 to "🟡 Жёлтая",
+                        186 to "🔵 Синяя",
+                        172 to "📅 Guide"
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(items = quickPresets, key = { it.first }) { (code, label) ->
+                        Stage3Button(
+                            text = label,
+                            onClick = { selectedPresetKeyCode = code }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                if (bindings.isEmpty()) {
+                    Text(
+                        text = "Пока нет переназначенных кнопок. Нажмите «➕» выше или выберите цветную кнопку.",
+                        color = GlassColors.TextSecondary,
+                        fontSize = 14.sp
+                    )
+                } else {
+                    Text(
+                        text = "Активные правила (OK — удалить правило):",
+                        color = GlassColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 170.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(items = bindings, key = { it.keyCode }) { b ->
+                            Stage3OptionRow(
+                                text = "${b.keyLabel}  →  ${b.actionLabel}   [🗑️ Удалить]",
+                                onClick = { onRemoveBinding(b.keyCode) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Stage3Button(text = "◄ В НАСТРОЙКИ", onClick = onBackToSettings)
+                    Spacer(modifier = Modifier.weight(1f))
+                    Stage3Button(text = "ЗАКРЫТЬ", onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun UsbStorageOverlay(
+    drives: List<UsbDriveInfo>,
+    usbApps: List<TvAppItem>,
+    onOpenWithApp: (TvAppItem) -> Unit,
+    onOpenSystemStorage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(60)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    val panelShape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 460.dp, max = 660.dp)
+            .clip(panelShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
+                )
+            )
+            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        Text(
+            text = "💾 Подключённые USB-накопители",
+            color = Color.White,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (drives.isEmpty()) {
+            Text(
+                text = "Съёмные USB-флешки или диски сейчас не обнаружены.",
+                color = GlassColors.TextSecondary,
+                fontSize = 14.5.sp
+            )
+        } else {
+            drives.forEach { d ->
+                val spaceText = if (d.totalGb.isNotBlank()) " · свободно ${d.freeGb} из ${d.totalGb}" else ""
+                Text(
+                    text = "• ${d.label}$spaceText",
+                    color = Color(0xFF7DD3FC),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Открыть видео и файлы с флешки:",
+            color = GlassColors.TextSecondary,
+            fontSize = 13.5.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 240.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            itemsIndexed(
+                items = usbApps,
+                key = { _, app -> app.packageName }
+            ) { idx, app ->
+                Stage3OptionRow(
+                    text = "▶ Открыть в ${app.label}",
+                    onClick = { onOpenWithApp(app) },
+                    modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier
+                )
+            }
+            item(key = "sys_storage") {
+                Stage3OptionRow(
+                    text = "⚙️ Настройки хранилища Android (безопасное извлечение USB)",
+                    onClick = onOpenSystemStorage,
+                    modifier = if (usbApps.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Stage3Button(text = "ЗАКРЫТЬ", onClick = onDismiss)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun Stage3OptionRow(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (highlighted) Color(0x4A2563EB) else Color(0x1EFFFFFF),
+            focusedContainerColor = Color(0x883B82F6),
+            pressedContainerColor = Color(0xAA3B82F6),
+            contentColor = Color.White,
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(
+                BorderStroke(1.dp, if (highlighted) GlassColors.AccentBlue else Color(0x28FFFFFF)),
+                shape = shape
+            ),
+            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 14.5.sp,
+            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun Stage3Button(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = ClickableSurfaceDefaults.shape(shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = GlassColors.ButtonNormal,
+            focusedContainerColor = GlassColors.ButtonFocused,
+            pressedContainerColor = GlassColors.ButtonFocused,
+            contentColor = Color.White,
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = shape),
+            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+        )
+    }
+}

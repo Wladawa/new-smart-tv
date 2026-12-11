@@ -1,0 +1,453 @@
+package com.example.smarttvtuner
+
+import android.accessibilityservice.AccessibilityService
+import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import java.lang.ref.WeakReference
+
+class VoiceButtonService : AccessibilityService() {
+
+    companion object {
+        private const val PREFS_NAME = "launcher_prefs"
+        const val KEY_HOME_OVERRIDE_ENABLED = "home_override_enabled"
+        private const val KEY_BYPASS_STOCK_UNTIL_MS = "bypass_stock_home_until_ms"
+        const val EXTRA_REMOTE_ACTION = "extra_remote_action"
+
+        @Volatile
+        private var katnissSpeechBypassUntilElapsedMs: Long = 0L
+
+        @Volatile
+        private var directSpeechActive: Boolean = false
+
+        @Volatile
+        private var mainActivityResumed: Boolean = false
+
+        @Volatile
+        private var foregroundVoiceTrigger: (() -> Unit)? = null
+
+        @Volatile
+        private var foregroundRemoteActionHandler: ((String) -> Unit)? = null
+
+        @Volatile
+        private var keyCaptureListener: ((Int) -> Unit)? = null
+
+        @Volatile
+        private var instanceRef: WeakReference<VoiceButtonService>? = null
+
+        fun allowKatnissSpeechTemporarily(durationMs: Long = 15_000L) {
+            katnissSpeechBypassUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
+        }
+
+        fun setDirectSpeechActive(active: Boolean) {
+            directSpeechActive = active
+            val now = SystemClock.elapsedRealtime()
+            if (active) {
+                katnissSpeechBypassUntilElapsedMs = maxOf(katnissSpeechBypassUntilElapsedMs, now + 20_000L)
+            } else {
+                // Короткая защита 700 мс от «хвостового» события закрытия KatnissRecognitionService,
+                // чтобы следующее нажатие микрофона сработало мгновенно без нажатия «Домой».
+                katnissSpeechBypassUntilElapsedMs = now + 700L
+            }
+        }
+
+        fun setMainActivityForeground(
+            resumed: Boolean,
+            onVoiceTrigger: (() -> Unit)? = null,
+            onRemoteAction: ((String) -> Unit)? = null
+        ) {
+            mainActivityResumed = resumed
+            foregroundVoiceTrigger = if (resumed) onVoiceTrigger else null
+            foregroundRemoteActionHandler = if (resumed) onRemoteAction else null
+        }
+
+        fun setKeyCaptureListener(listener: ((Int) -> Unit)?) {
+            keyCaptureListener = listener
+        }
+
+        fun performBackAction(): Boolean {
+            val svc = instanceRef?.get() ?: return false
+            return runCatching { svc.performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
+        }
+
+        fun performHomeAction(context: Context): Boolean {
+            val homeIntent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            return runCatching { context.startActivity(homeIntent); true }.getOrDefault(false)
+        }
+
+        fun performLockScreenAction(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+            val svc = instanceRef?.get() ?: return false
+            return runCatching { svc.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
+        }
+
+        /**
+         * Известные системные домашние экраны Google TV / Android TV / Xiaomi TV (включая L50MB-APEU и MiTV-MZTU0).
+         */
+        val KNOWN_STOCK_HOME_PACKAGES: Set<String> = setOf(
+            "com.google.android.apps.tv.launcherx",
+            "com.google.android.tvlauncher",
+            "com.google.android.tungsten.setupwraith",
+            "com.mitv.tvhome.atv",
+            "com.mitv.tvhome.mitvplus",
+            "com.mitv.tvhome",
+            "com.xiaomi.tv.launcher",
+            "com.xiaomi.mitv.tvhome",
+            "com.xiaomi.tv.home"
+        )
+
+        /**
+         * Критические пакеты, которые НИКОГДА нельзя перехватывать поверх (настройки, диалоги, установщик, Xiaomi HyperOS UI).
+         */
+        private val NEVER_HIJACK_PACKAGES: Set<String> = setOf(
+            "com.android.tv.settings",
+            "com.android.settings",
+            "com.android.systemui",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller",
+            "com.xiaomi.gtv.settings",
+            "com.xiaomi.tvqs.overseas",
+            "com.xiaomi.tv.settings",
+            "com.mitv.settings",
+            "com.xiaomi.mitv.tvsetting",
+            "com.xiaomi.tv.tvplayer",
+            "com.xiaomi.mitv.systemui",
+            "com.google.android.inputmethod.latin",
+            "com.google.android.tts"
+        )
+
+        private val ASSISTANT_HIJACK_PACKAGES: Set<String> = setOf(
+            "com.google.android.katniss",
+            "com.google.android.googlequicksearchbox"
+        )
+
+        fun isHomeOverrideEnabled(context: Context): Boolean {
+            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HOME_OVERRIDE_ENABLED, true)
+        }
+
+        fun setHomeOverrideEnabled(context: Context, enabled: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_HOME_OVERRIDE_ENABLED, enabled)
+                .apply()
+        }
+
+        fun allowStockHomeTemporarily(context: Context, durationMs: Long = 60_000L) {
+            val until = System.currentTimeMillis() + durationMs
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_BYPASS_STOCK_UNTIL_MS, until)
+                .apply()
+        }
+
+        fun clearStockHomeBypass(context: Context) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_BYPASS_STOCK_UNTIL_MS)
+                .apply()
+        }
+
+        fun isServiceEnabledInSystem(context: Context): Boolean {
+            val enabled = runCatching {
+                Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                )
+            }.getOrNull().orEmpty()
+            val full = "${context.packageName}/${VoiceButtonService::class.java.name}"
+            val shortName = "${context.packageName}/.VoiceButtonService"
+            return enabled.split(":").any { entry ->
+                entry.equals(full, ignoreCase = true) || entry.equals(shortName, ignoreCase = true)
+            }
+        }
+    }
+
+    private val servicePrefs by lazy { getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var cachedStockHomePackages: Set<String> = KNOWN_STOCK_HOME_PACKAGES
+    private var lastHomeRedirectElapsedMs: Long = 0L
+    private var lastVoiceRedirectElapsedMs: Long = 0L
+    private var lastRemoteActionElapsedMs: Long = 0L
+    private var serviceConnectedElapsedMs: Long = 0L
+    private var lastSettingsWindowElapsedMs: Long = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        runCatching {
+            instanceRef = WeakReference(this)
+            serviceConnectedElapsedMs = SystemClock.elapsedRealtime()
+            lastSettingsWindowElapsedMs = serviceConnectedElapsedMs
+            refreshDynamicHomePackages()
+            RemoteButtonManager.ensureLoaded(this)
+            DiagnosticsReporter.breadcrumb("ACC", "VoiceButtonService connected")
+        }.onFailure { err ->
+            DiagnosticsReporter.recordNonFatal("accessibility", "service_connect_error", "onServiceConnected failed", err)
+        }
+    }
+
+    override fun onDestroy() {
+        instanceRef = null
+        super.onDestroy()
+    }
+
+    private fun refreshDynamicHomePackages() {
+        val discovered = mutableSetOf<String>()
+        discovered.addAll(KNOWN_STOCK_HOME_PACKAGES)
+        runCatching {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+            }
+            val activities = packageManager.queryIntentActivities(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            for (info in activities) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                if (pkg != packageName && pkg !in NEVER_HIJACK_PACKAGES) {
+                    discovered.add(pkg)
+                }
+            }
+        }
+        cachedStockHomePackages = discovered
+    }
+
+    private fun isStockBypassActive(): Boolean {
+        val until = servicePrefs.getLong(KEY_BYPASS_STOCK_UNTIL_MS, 0L)
+        return System.currentTimeMillis() < until
+    }
+
+    private fun startActivitySafe(intent: Intent) {
+        val directOk = runCatching {
+            startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!directOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val opts = ActivityOptions.makeBasic().apply {
+                    pendingIntentBackgroundActivityStartMode =
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    (SystemClock.uptimeMillis() and 0x7FFF).toInt(),
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                pi.send(this, 0, null, null, null, null, opts.toBundle())
+            }
+        }
+    }
+
+    private fun launchNewSmartHome() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastHomeRedirectElapsedMs < 350L) return
+        lastHomeRedirectElapsedMs = now
+
+        val homeIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        startActivitySafe(homeIntent)
+    }
+
+    private fun launchNewSmartVoiceAssistant(delayMs: Long = 0L) {
+        val launcher = Runnable {
+            // Если New Smart уже на экране (в т.ч. открыт ИИ-диалог), запускаем микрофон напрямую
+            // без повторного Intent/onNewIntent — это устраняет гонку и «срабатывание через раз».
+            val directTrigger = if (mainActivityResumed) foregroundVoiceTrigger else null
+            if (directTrigger != null) {
+                runCatching { directTrigger.invoke() }
+                return@Runnable
+            }
+            val voiceIntent = Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_VOICE_COMMAND
+                putExtra("open_ai", true)
+                putExtra("start_voice", true)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+            startActivitySafe(voiceIntent)
+        }
+        if (delayMs > 0L) {
+            mainHandler.postDelayed(launcher, delayMs)
+        } else {
+            mainHandler.post(launcher)
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        runCatching {
+            if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+            val now = SystemClock.elapsedRealtime()
+            val pkg = event.packageName?.toString()?.trim().orEmpty()
+            if (pkg.isEmpty()) return
+
+            // Фиксируем активность системных настроек / диалогов, чтобы не перебивать включение службы
+            if (pkg in NEVER_HIJACK_PACKAGES) {
+                lastSettingsWindowElapsedMs = now
+                return
+            }
+
+            if (!isHomeOverrideEnabled(this) || isStockBypassActive()) return
+            if (pkg == packageName) return
+
+            // Защита 3.5 сек после включения службы в «Спец. возможностях»:
+            // даём Google TV Settings спокойно сохранить тумблер без мгновенного переброса на New Smart!
+            if (now - serviceConnectedElapsedMs < 3_500L) return
+
+            // Перехват всплывающего Google Assistant (Katniss) при нажатии кнопки микрофона на пульте
+            // (на Android TV 9/14 PhoneWindowManager открывает Katniss ДО onKeyEvent).
+            if (pkg in ASSISTANT_HIJACK_PACKAGES) {
+                // КРИТИЧНО: никогда не шлём GLOBAL_ACTION_BACK, пока работает наш собственный SpeechRecognizer
+                // (иначе закроем свой же ИИ-диалог на Android 14 / HyperOS!).
+                if (directSpeechActive || now < katnissSpeechBypassUntilElapsedMs) return
+                if (now - lastSettingsWindowElapsedMs < 1_500L) return
+                if (now - lastVoiceRedirectElapsedMs < 1_100L) return
+                lastVoiceRedirectElapsedMs = now
+                // Мгновенно закрываем полосу Google Assistant, чтобы освободить Bluetooth-микрофон пульта,
+                // и через 340 мс запускаем голосовой помощник New Smart.
+                runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+                launchNewSmartVoiceAssistant(delayMs = 340L)
+                return
+            }
+
+            // Не перехватываем фоновый Google TV, если 1.5 сек назад поверх него были открыты Настройки
+            if (now - lastSettingsWindowElapsedMs < 1_500L) return
+
+            val cls = event.className?.toString().orEmpty()
+            // Перехватываем только реальный экран домашнего лаунчера (не диалоги, не виджеты, не системные шторки)
+            if (cls.contains("Dialog", ignoreCase = true) ||
+                cls.contains("Settings", ignoreCase = true) ||
+                cls.contains("InputMethod", ignoreCase = true) ||
+                cls.contains("Volume", ignoreCase = true) ||
+                cls.contains("Popup", ignoreCase = true) ||
+                cls.contains("Toast", ignoreCase = true) ||
+                cls.startsWith("android.widget.", ignoreCase = true)
+            ) {
+                return
+            }
+
+            if (pkg in cachedStockHomePackages) {
+                launchNewSmartHome()
+            }
+        }
+    }
+
+    override fun onInterrupt() {
+        // Не требуется
+    }
+
+    private fun executeRemoteBinding(binding: RemoteButtonBinding) {
+        val actionId = binding.actionId
+        DiagnosticsReporter.breadcrumb("REMOTE", "key=${binding.keyCode} -> $actionId")
+        if (actionId == RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE) {
+            launchNewSmartVoiceAssistant()
+            return
+        }
+        if (actionId.startsWith(RemoteButtonPolicy.ACTION_OPEN_APP_PREFIX)) {
+            val pkg = actionId.removePrefix(RemoteButtonPolicy.ACTION_OPEN_APP_PREFIX).trim()
+            if (pkg.isNotEmpty()) {
+                val launch = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                    ?: packageManager.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivitySafe(launch)
+                    return
+                }
+            }
+        }
+        val fgHandler = if (mainActivityResumed) foregroundRemoteActionHandler else null
+        if (fgHandler != null) {
+            mainHandler.post { runCatching { fgHandler.invoke(actionId) } }
+            return
+        }
+        val actionIntent = Intent(this, MainActivity::class.java).apply {
+            action = "com.example.smarttvtuner.ACTION_REMOTE_SHORTCUT"
+            putExtra(EXTRA_REMOTE_ACTION, actionId)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        startActivitySafe(actionIntent)
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        // 1. Режим захвата кнопки пульта в экране «Кнопки пульта»
+        val capture = keyCaptureListener
+        if (capture != null && RemoteButtonPolicy.isRemappableKeyCode(event.keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                mainHandler.post { runCatching { capture.invoke(event.keyCode) } }
+            }
+            return true
+        }
+
+        val isAssistKey = event.keyCode == KeyEvent.KEYCODE_ASSIST ||
+            event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST ||
+            event.keyCode == KeyEvent.KEYCODE_SEARCH
+
+        if (isAssistKey) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastVoiceRedirectElapsedMs >= 550L) {
+                    lastVoiceRedirectElapsedMs = now
+                    launchNewSmartVoiceAssistant()
+                }
+            }
+            // Поглощаем и ACTION_DOWN, и ACTION_UP, чтобы Xiaomi PhoneWindowManager
+            // не открывал системный Google Assistant при отпускании кнопки микрофона!
+            return true
+        }
+
+        if (event.keyCode == KeyEvent.KEYCODE_HOME && isHomeOverrideEnabled(this) && !isStockBypassActive()) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                launchNewSmartHome()
+            }
+            return true
+        }
+
+        // 2. Пользовательские переназначения кнопок пульта (Netflix, Prime, Live TV, цветные кнопки и т.д.)
+        if (!isStockBypassActive() && RemoteButtonPolicy.isRemappableKeyCode(event.keyCode)) {
+            val binding = RemoteButtonManager.getBinding(this, event.keyCode)
+            if (binding != null) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastRemoteActionElapsedMs >= 450L) {
+                        lastRemoteActionElapsedMs = now
+                        executeRemoteBinding(binding)
+                    }
+                }
+                return true
+            }
+        }
+
+        return super.onKeyEvent(event)
+    }
+}

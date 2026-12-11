@@ -1,0 +1,565 @@
+﻿package com.example.smarttvtuner
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.role.RoleManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.example.smarttvtuner.model.ActiveOverlay
+import com.example.smarttvtuner.system.PackageChangeReceiver
+import com.example.smarttvtuner.system.UsbStorageReceiver
+import com.example.smarttvtuner.ui.LauncherScreen
+import com.example.smarttvtuner.ui.theme.SmartTvTunerTheme
+import com.example.smarttvtuner.viewmodel.LauncherViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: LauncherViewModel by viewModels()
+    private var directSpeechRecognizer: SpeechRecognizer? = null
+    private var speechStartJob: Job? = null
+    private var speechWatchdogJob: Job? = null
+    private var lastSpeechStopElapsedMs: Long = 0L
+    private var speechRetryCount: Int = 0
+    private var isSpeechSessionRunning: Boolean = false
+
+    private val packageChangeReceiver = PackageChangeReceiver(
+        onPackagesChanged = { viewModel.loadAllApps() },
+        onLampaInstalledOrUpdated = { pkg -> viewModel.onLampaPackageInstalledOrUpdated(pkg) }
+    )
+
+    private val usbStorageReceiver = UsbStorageReceiver { label, ejected ->
+        viewModel.onUsbStorageEvent(label, ejected)
+    }
+
+    private val screenWakeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                viewModel.onSystemScreenWake()
+            }
+        }
+    }
+
+    private val homeRoleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshDefaultLauncherState()
+    }
+
+    private fun requestSystemHomeRole() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                if (roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    Toast.makeText(this, "✓ New Smart уже выбран главным экраном!", Toast.LENGTH_SHORT).show()
+                    viewModel.refreshDefaultLauncherState()
+                    return
+                }
+                val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+                val launched = runCatching {
+                    homeRoleLauncher.launch(intent)
+                    true
+                }.getOrDefault(false)
+                if (launched) return
+            }
+        }
+        val homeSettingsOk = runCatching {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!homeSettingsOk) {
+            Toast.makeText(
+                this,
+                "Google TV скрывает выбор Home — используйте Способ 1 («Спец. возможности»)",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private val voiceInputLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                viewModel.handleUserAiQuery(spoken)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        packageChangeReceiver.register(this)
+        usbStorageReceiver.register(this)
+        RemoteButtonManager.ensureLoaded(this)
+        ContextCompat.registerReceiver(
+            this,
+            screenWakeReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_ON),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+
+        lifecycleScope.launch {
+            viewModel.voiceTriggerEvents.collect {
+                delay(140)
+                startSystemVoiceRecognition()
+            }
+        }
+
+        setContent {
+            SmartTvTunerTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                LaunchedEffect(uiState.toastMessage) {
+                    val msg = uiState.toastMessage
+                    if (!msg.isNullOrBlank()) {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        viewModel.consumeToast()
+                    }
+                }
+
+                LauncherScreen(
+                    state = uiState,
+                    onUserInteraction = viewModel::onUserInteraction,
+                    onConsumeFocusEvent = viewModel::consumeFocusTargetEvent,
+                    onExpandDrawerChange = viewModel::setDrawerExpanded,
+                    onSleepModeChange = viewModel::setSleepMode,
+                    onAppClick = viewModel::launchApp,
+                    onAppLongClick = viewModel::openCardMenu,
+                    onCycleLampaGenreLeft = viewModel::cycleLampaGenreLeft,
+                    onLampaRecClick = viewModel::onLampaRecommendationClick,
+                    onLampaRecLongClick = viewModel::onLampaRecommendationLongClick,
+                    onHistoryItemClick = viewModel::onHistoryItemClick,
+                    onHistoryItemLongClick = { item -> viewModel.openMediaItemMenu(item, fromContinueWatching = false) },
+                    onContinueItemClick = viewModel::onContinueItemClick,
+                    onContinueItemLongClick = { item -> viewModel.openMediaItemMenu(item, fromContinueWatching = true) },
+                    onMediaNextEpisode = { item -> viewModel.advanceMediaSeriesEpisode(item, +1) },
+                    onMediaPrevEpisode = { item -> viewModel.advanceMediaSeriesEpisode(item, -1) },
+                    onMediaOpenOtherApp = viewModel::openMediaItemInOtherSource,
+                    onMediaMarkWatched = viewModel::markMediaItemWatched,
+                    onMediaRemove = viewModel::removeMediaItemFromHistory,
+                    onOpenWeatherCity = viewModel::openCityPicker,
+                    onOpenIptv = { viewModel.openIptvPlayer() },
+                    onSelectIptvCategory = { catId -> viewModel.selectIptvCategory(catId, forceRefresh = false) },
+                    onRefreshIptvCategory = viewModel::refreshCurrentIptvCategory,
+                    onSelectIptvChannel = viewModel::selectIptvChannel,
+                    onStepIptvChannel = viewModel::stepIptvChannel,
+                    onToggleIptvFavorite = viewModel::toggleIptvFavorite,
+                    onNextWallpaper = { viewModel.stepWallpaper(1) },
+                    onPrevWallpaper = { viewModel.stepWallpaper(-1) },
+                    onOpenAiAssistant = { viewModel.openAiAssistant(autoStartVoice = false) },
+                    onOpenSettings = viewModel::openSettings,
+                    onOpenSleepSettings = viewModel::openSleepSettings,
+                    onOpenAfrSettings = viewModel::openAfrSettings,
+                    onApplyAllAfr = viewModel::applyAfrForAllSupportedPlayers,
+                    onToggleAfrEnabled = viewModel::toggleAfrEnabled,
+                    onToggleAfrMatchFractional = viewModel::toggleAfrMatchFractional,
+                    onToggleAfrAllowNonSeamless = viewModel::toggleAfrAllowNonSeamless,
+                    onOpenTvDisplaySettings = viewModel::openTvDisplaySettings,
+                    onOpenAfrPlayerProfile = viewModel::openAfrPlayerProfile,
+                    onOpenUserGuide = viewModel::openUserGuide,
+                    onDismissOverlay = {
+                        speechStartJob?.cancel()
+                        stopDirectSpeech()
+                        viewModel.dismissOverlay()
+                    },
+                    onToggleFavorite = { menu ->
+                        viewModel.toggleFavoritePackage(menu.item.packageName, menu.shelf)
+                    },
+                    onMoveCard = { menu, delta ->
+                        viewModel.moveItemOnShelf(menu.shelf, menu.position, delta)
+                    },
+                    onUninstallCard = { menu ->
+                        viewModel.uninstallApp(menu.item)
+                    },
+                    onCardVoiceAssistant = { menu ->
+                        viewModel.openCardVoiceAssistant(menu.item, menu.shelf, menu.position)
+                    },
+                    onStartVoice = { handleForegroundVoiceKey() },
+                    onSendAiQuery = viewModel::handleUserAiQuery,
+                    onClearAiChat = viewModel::clearAiConversation,
+                    onSuggestionClick = viewModel::onSuggestionClicked,
+                    onMoviePosterClick = viewModel::onMoviePosterClick,
+                    onSelectMovieSource = viewModel::openMovieInSource,
+                    onBackToPosters = viewModel::backToAiAssistantFromMoviePicker,
+                    onOpenQrKeys = viewModel::openQrKeys,
+                    onOpenDefaultLauncherSetup = viewModel::openDefaultLauncherSetup,
+                    onOpenAccessibilitySettings = viewModel::openAccessibilitySettingsForLauncher,
+                    onOpenRestrictedSettingsHelp = viewModel::openAppDetailsForRestrictedSettings,
+                    onRequestSystemHomeRole = ::requestSystemHomeRole,
+                    onSetDefaultLauncher = viewModel::setAsDefaultLauncherViaAdb,
+                    onToggleHomeOverride = viewModel::toggleHomeOverrideEnabled,
+                    onOpenAndroidSettings = viewModel::openAndroidSettings,
+                    onOpenWallpaperModes = viewModel::openWallpaperModePicker,
+                    onOpenAggregatorCatalog = viewModel::openAggregatorCatalog,
+                    onInstallAggregator = viewModel::installAggregator,
+                    onApplyLampaPreset = { viewModel.applyLampaPresetFromGithub(autoRestoreInLampa = true, force = true) },
+                    onToggleVoiceGender = viewModel::toggleVoiceGender,
+                    onReturnToStockTv = viewModel::returnToStockAndroidTv,
+                    onTrimCaches = viewModel::trimCachesViaAdb,
+                    onCheckSelfUpdate = viewModel::checkAndInstallSelfUpdate,
+                    onSendDiagnostics = viewModel::sendDiagnosticsToCloud,
+                    onToggleAutoDiagnostics = viewModel::toggleAutoDiagnostics,
+                    onOpenRemoteButtons = viewModel::openRemoteButtonsSetup,
+                    onStartCaptureRemoteKey = viewModel::startCapturingRemoteKey,
+                    onCancelCaptureRemoteKey = viewModel::cancelCapturingRemoteKey,
+                    onCapturedRemoteKey = viewModel::onRemoteKeyCaptured,
+                    onSaveRemoteBinding = viewModel::saveRemoteButtonBinding,
+                    onRemoveRemoteBinding = viewModel::removeRemoteButtonBinding,
+                    onOpenUsbStorage = viewModel::openUsbStorageOverlay,
+                    onOpenUsbWithApp = viewModel::openUsbInApp,
+                    onOpenAndroidStorageSettings = viewModel::openAndroidStorageSettings,
+                    onSelectCity = viewModel::saveWeatherCity,
+                    onSelectWallpaperMode = viewModel::setWallpaperMode,
+                    onSetSleepTimeout = viewModel::setSleepTimeoutMin,
+                    onSetSleepClockDuration = viewModel::setSleepClockDurationMin
+                )
+            }
+        }
+
+        handleLaunchIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        VoiceButtonService.setMainActivityForeground(
+            resumed = true,
+            onVoiceTrigger = { handleForegroundVoiceKey() },
+            onRemoteAction = { actionId -> viewModel.executeRemoteAction(actionId) }
+        )
+        viewModel.afrManager.restoreDefaultDisplayMode(window)
+        viewModel.onLauncherResumed()
+    }
+
+    override fun onPause() {
+        VoiceButtonService.setMainActivityForeground(false, null, null)
+        VoiceButtonService.setKeyCaptureListener(null)
+        super.onPause()
+    }
+
+    private var lastVoiceKeyTriggerElapsedMs: Long = 0L
+
+    private fun handleForegroundVoiceKey() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastVoiceKeyTriggerElapsedMs < 350L) return
+        lastVoiceKeyTriggerElapsedMs = now
+        viewModel.onUserInteraction()
+        if (viewModel.uiState.value.activeOverlay is ActiveOverlay.AiAssistant) {
+            startSystemVoiceRecognition()
+        } else {
+            viewModel.openAiAssistant(autoStartVoice = true)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        speechStartJob?.cancel()
+        stopDirectSpeech()
+        setIntent(intent)
+        val isHomeIntent = intent.action == Intent.ACTION_MAIN &&
+            (intent.categories?.contains(Intent.CATEGORY_HOME) == true || intent.categories.isNullOrEmpty())
+        if (isHomeIntent) {
+            viewModel.resetToCleanHomeScreen()
+            return
+        }
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val remoteAction = intent.getStringExtra(VoiceButtonService.EXTRA_REMOTE_ACTION)?.trim()
+        if (!remoteAction.isNullOrEmpty()) {
+            intent.removeExtra(VoiceButtonService.EXTRA_REMOTE_ACTION)
+            viewModel.executeRemoteAction(remoteAction)
+            return
+        }
+        val actionStr = intent.action ?: ""
+        if (actionStr == Intent.ACTION_MAIN) return
+
+        val hasVoiceExtra = intent.extras?.keySet()?.any { key ->
+            key.equals("open_ai", ignoreCase = true) ||
+                key.equals("start_voice", ignoreCase = true) ||
+                key.equals("open_voice", ignoreCase = true) ||
+                key.contains("voice_button", ignoreCase = true)
+        } == true
+
+        val shouldOpenVoice = hasVoiceExtra ||
+            actionStr.contains("VOICE", ignoreCase = true) ||
+            actionStr.contains("ASSIST", ignoreCase = true)
+
+        if (shouldOpenVoice) {
+            intent.action = null
+            handleForegroundVoiceKey()
+        }
+    }
+
+    @SuppressLint("GestureBackNavigation")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        viewModel.onUserInteraction()
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_HOME -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    speechStartJob?.cancel()
+                    stopDirectSpeech()
+                    viewModel.resetToCleanHomeScreen()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_ASSIST,
+            KeyEvent.KEYCODE_VOICE_ASSIST,
+            KeyEvent.KEYCODE_SEARCH -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    handleForegroundVoiceKey()
+                }
+                return true
+            }
+        }
+        if (RemoteButtonPolicy.isRemappableKeyCode(event.keyCode)) {
+            val binding = RemoteButtonManager.getBinding(this, event.keyCode)
+            if (binding != null) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    viewModel.executeRemoteAction(binding.actionId)
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun stopDirectSpeech(updateTimestamp: Boolean = true) {
+        speechWatchdogJob?.cancel()
+        speechWatchdogJob = null
+        val active = directSpeechRecognizer
+        directSpeechRecognizer = null
+        if (active != null) {
+            runCatching { active.cancel() }
+            runCatching { active.stopListening() }
+            runCatching { active.destroy() }
+            if (updateTimestamp) {
+                lastSpeechStopElapsedMs = SystemClock.elapsedRealtime()
+            }
+        }
+        isSpeechSessionRunning = false
+        VoiceButtonService.setDirectSpeechActive(false)
+    }
+
+    private fun armSpeechWatchdog(timeoutMs: Long = 15_000L) {
+        speechWatchdogJob?.cancel()
+        speechWatchdogJob = lifecycleScope.launch {
+            delay(timeoutMs)
+            if (isSpeechSessionRunning || directSpeechRecognizer != null) {
+                Log.w("NewSmartVoice", "SpeechRecognizer watchdog timeout (${timeoutMs}ms) — resetting recognizer")
+                DiagnosticsReporter.recordNonFatal(
+                    category = "voice",
+                    code = "speech_watchdog_timeout",
+                    message = "SpeechRecognizer did not finish within ${timeoutMs}ms"
+                )
+                stopDirectSpeech()
+                viewModel.updateSpeechUi(
+                    "⚠️ Микрофон не ответил. Нажмите «ГОЛОС» или кнопку микрофона ещё раз.",
+                    listening = false
+                )
+            }
+        }
+    }
+
+    private fun startSystemVoiceRecognition(retryAttempt: Int = 0) {
+        speechStartJob?.cancel()
+        if (retryAttempt == 0) speechRetryCount = 0
+
+        val wasTtsSpeaking = viewModel.aiManager.isSpeakingNow()
+        viewModel.aiManager.stopSpeaking()
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            Toast.makeText(this, "Разрешите доступ к микрофону и нажмите ГОЛОС ещё раз", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val hadActiveRecognizer = directSpeechRecognizer != null || isSpeechSessionRunning
+        stopDirectSpeech(updateTimestamp = hadActiveRecognizer)
+
+        // Даём Bluetooth-микрофону пульта, TTS и KatnissRecognitionService (Android TV 11/14)
+        // гарантированно освободить аудиоканал перед следующим startListening().
+        val now = SystemClock.elapsedRealtime()
+        val sinceLastStop = if (lastSpeechStopElapsedMs > 0L) now - lastSpeechStopElapsedMs else Long.MAX_VALUE
+        val settleDelayMs = when {
+            retryAttempt > 0 -> 480L + retryAttempt * 240L
+            hadActiveRecognizer -> 380L
+            wasTtsSpeaking -> 280L
+            sinceLastStop < 380L -> (380L - sinceLastStop).coerceAtLeast(60L)
+            else -> 60L
+        }
+
+        viewModel.updateSpeechUi("🎙 Включаю микрофон...", listening = true)
+
+        speechStartJob = lifecycleScope.launch {
+            if (settleDelayMs > 0L) {
+                delay(settleDelayMs)
+            }
+
+            val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            }
+
+            if (SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                isSpeechSessionRunning = true
+                VoiceButtonService.setDirectSpeechActive(true)
+                armSpeechWatchdog(15_000L)
+                try {
+                    directSpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity).apply {
+                        setRecognitionListener(object : RecognitionListener {
+                            override fun onReadyForSpeech(params: Bundle?) {
+                                speechRetryCount = 0
+                                VoiceButtonService.setDirectSpeechActive(true)
+                                armSpeechWatchdog(15_000L)
+                                viewModel.updateSpeechUi("🎙 Микрофон активен — говорите!", listening = true)
+                            }
+
+                            override fun onBeginningOfSpeech() {
+                                VoiceButtonService.setDirectSpeechActive(true)
+                                armSpeechWatchdog(18_000L)
+                            }
+
+                            override fun onRmsChanged(rmsdB: Float) {}
+                            override fun onBufferReceived(buffer: ByteArray?) {}
+
+                            override fun onEndOfSpeech() {
+                                armSpeechWatchdog(8_000L)
+                                viewModel.updateSpeechUi("⏳ Распознаю речь...", listening = false)
+                            }
+
+                            override fun onError(error: Int) {
+                                Log.w("NewSmartVoice", "SpeechRecognizer onError=$error retry=$speechRetryCount")
+                                // ВСЕГДА освобождаем SpeechRecognizer, чтобы следующий запрос работал с первого раза!
+                                stopDirectSpeech()
+                                val isRetryableBusy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                    error == SpeechRecognizer.ERROR_AUDIO ||
+                                    error == SpeechRecognizer.ERROR_CLIENT ||
+                                    error == 11 /* ERROR_SERVER_DISCONNECTED (API 31+) */
+                                if (isRetryableBusy && speechRetryCount < 2) {
+                                    speechRetryCount += 1
+                                    startSystemVoiceRecognition(retryAttempt = speechRetryCount)
+                                    return
+                                }
+                                if (error != SpeechRecognizer.ERROR_NO_MATCH &&
+                                    error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                                ) {
+                                    DiagnosticsReporter.recordNonFatal(
+                                        category = "voice",
+                                        code = "speech_error_$error",
+                                        message = "SpeechRecognizer failed after $speechRetryCount retries (error=$error)"
+                                    )
+                                }
+                                val reason = when (error) {
+                                    SpeechRecognizer.ERROR_NO_MATCH -> "Не расслышал фразу"
+                                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Время ожидания истекло"
+                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Микрофон был занят, попробуйте ещё раз"
+                                    SpeechRecognizer.ERROR_AUDIO -> "Микрофон пульта недоступен"
+                                    SpeechRecognizer.ERROR_NETWORK,
+                                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет связи с сервисом распознавания"
+                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
+                                    else -> "Ошибка микрофона ($error)"
+                                }
+                                viewModel.updateSpeechUi("⚠️ $reason. Нажмите «ГОЛОС» ещё раз.", listening = false)
+                            }
+
+                            override fun onResults(results: Bundle?) {
+                                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                    ?.firstOrNull()?.trim()
+                                // ВСЕГДА закрываем и уничтожаем SpeechRecognizer сразу после получения фразы!
+                                stopDirectSpeech()
+                                if (!spoken.isNullOrEmpty()) {
+                                    viewModel.handleUserAiQuery(spoken)
+                                } else {
+                                    viewModel.updateSpeechUi("⚠️ Не удалось распознать речь.", listening = false)
+                                }
+                            }
+
+                            override fun onPartialResults(partialResults: Bundle?) {
+                                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                    ?.firstOrNull()?.trim()
+                                if (!partial.isNullOrEmpty()) {
+                                    viewModel.updateSpeechUi("🎙 $partial...", listening = true)
+                                }
+                            }
+
+                            override fun onEvent(eventType: Int, params: Bundle?) {}
+                        })
+                        startListening(recognizerIntent)
+                    }
+                } catch (e: Exception) {
+                    Log.e("NewSmartVoice", "startListening failed", e)
+                    DiagnosticsReporter.recordNonFatal(
+                        category = "voice",
+                        code = "speech_start_exception",
+                        message = "SpeechRecognizer.startListening threw ${e.javaClass.simpleName}",
+                        throwable = e
+                    )
+                    stopDirectSpeech()
+                    viewModel.updateSpeechUi("⚠️ Не удалось запустить микрофон. Попробуйте ещё раз.", listening = false)
+                }
+                return@launch
+            }
+
+            try {
+                VoiceButtonService.allowKatnissSpeechTemporarily(18_000L)
+                voiceInputLauncher.launch(recognizerIntent)
+            } catch (_: Exception) {
+                viewModel.updateSpeechUi("⚠️ Голосовой ввод недоступен", listening = false)
+                Toast.makeText(this@MainActivity, "Голосовой ввод недоступен", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        speechStartJob?.cancel()
+        stopDirectSpeech()
+        viewModel.aiManager.stopSpeaking()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        VoiceButtonService.setMainActivityForeground(false, null, null)
+        VoiceButtonService.setKeyCaptureListener(null)
+        speechStartJob?.cancel()
+        stopDirectSpeech()
+        packageChangeReceiver.unregister(this)
+        usbStorageReceiver.unregister(this)
+        runCatching { unregisterReceiver(screenWakeReceiver) }
+    }
+}
