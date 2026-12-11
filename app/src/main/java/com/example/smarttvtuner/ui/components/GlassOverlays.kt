@@ -134,7 +134,9 @@ fun GlassOverlayHost(
     onReturnToStockTv: () -> Unit,
     onTrimCaches: () -> Unit,
     onCheckSelfUpdate: () -> Unit,
-    onSendDiagnostics: () -> Unit,
+    onOpenReportIssue: () -> Unit,
+    onUpdateBugReportDraft: (String) -> Unit,
+    onSubmitUserBugReport: (String, String) -> Unit,
     onToggleAutoDiagnostics: () -> Unit,
     onOpenRemoteButtons: () -> Unit,
     onStartCaptureRemoteKey: () -> Unit,
@@ -168,6 +170,7 @@ fun GlassOverlayHost(
                 is ActiveOverlay.UserGuide,
                 is ActiveOverlay.AfrSettings,
                 is ActiveOverlay.RemoteButtons,
+                is ActiveOverlay.ReportIssue,
                 is ActiveOverlay.DefaultLauncherSetup -> onBackToSettings()
                 else -> onDismiss()
             }
@@ -302,7 +305,7 @@ fun GlassOverlayHost(
                 onOpenQrKeys = onOpenQrKeys,
                 onTrimCaches = { onDismiss(); onTrimCaches() },
                 onCheckSelfUpdate = onCheckSelfUpdate,
-                onSendDiagnostics = onSendDiagnostics,
+                onOpenReportIssue = onOpenReportIssue,
                 onToggleAutoDiagnostics = onToggleAutoDiagnostics,
                 onDismiss = onDismiss
             )
@@ -356,6 +359,18 @@ fun GlassOverlayHost(
                     onDismiss()
                     onOpenAndroidStorageSettings()
                 },
+                onDismiss = onDismiss
+            )
+
+            is ActiveOverlay.ReportIssue -> ReportIssueOverlay(
+                draftText = state.bugReportDraft,
+                isListening = state.isListening,
+                isSending = state.isSendingDiagnostics,
+                statusText = state.diagnosticsStatus,
+                onDraftChange = onUpdateBugReportDraft,
+                onStartVoiceDescribe = onStartVoice,
+                onSubmitReport = onSubmitUserBugReport,
+                onBackToSettings = onBackToSettings,
                 onDismiss = onDismiss
             )
 
@@ -850,7 +865,7 @@ private fun SettingsOverlay(
     onOpenQrKeys: () -> Unit,
     onTrimCaches: () -> Unit,
     onCheckSelfUpdate: () -> Unit,
-    onSendDiagnostics: () -> Unit,
+    onOpenReportIssue: () -> Unit,
     onToggleAutoDiagnostics: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -898,11 +913,11 @@ private fun SettingsOverlay(
         }
         add(updateLabel to onCheckSelfUpdate)
         val diagLabel = if (!diagnosticsStatus.isNullOrBlank()) {
-            "🛠️ Диагностика: $diagnosticsStatus"
+            "🐞 Сообщить о проблеме (голос/текст) · $diagnosticsStatus"
         } else {
-            "🛠️ Отправить логи неисправностей в облако"
+            "🐞 Сообщить о неисправности (голосом / текстом)"
         }
-        add(diagLabel to onSendDiagnostics)
+        add(diagLabel to onOpenReportIssue)
         add("⚙️ Система $osName (Wi-Fi, звук, экран)" to onOpenAndroidSettings)
     }
 

@@ -146,6 +146,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var wallpaperToastJob: Job? = null
     private var lampaRecsJob: Job? = null
     private var autoUpdateCheckJob: Job? = null
+    private val unknownSourcesPromptCounts = mutableMapOf<String, Int>()
     @Volatile
     private var lastAutoUpdateCheckMs: Long = 0L
     @Volatile
@@ -889,6 +890,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
                     pendingAppListRefreshAfterInstall = true
+                    val prevAttempts = unknownSourcesPromptCounts[item.id] ?: 0
+                    unknownSourcesPromptCounts[item.id] = prevAttempts + 1
+                    if (prevAttempts >= 1) {
+                        DiagnosticsReporter.recordBehavioralAnomaly(
+                            code = "apk_unknown_sources_loop",
+                            expectedOutcome = "После разрешения «Неизвестных источников» установка ${item.title} должна стартовать",
+                            actualOutcome = "Повторный запрос разрешения canRequestPackageInstalls()=false для ${item.title}",
+                            extra = mapOf("app" to item.title, "repo" to item.githubRepo)
+                        )
+                    }
                     showToast("🔓 Включите «New Smart» в списке и нажмите НАЗАД — установка начнётся автоматически!")
                 }
                 ApkInstallOutcome.SIGNATURE_MISMATCH -> {
@@ -896,6 +907,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 ApkInstallOutcome.FAILED -> {
                     val reason = sb.toString().lines().lastOrNull { it.isNotBlank() }.orEmpty()
+                    DiagnosticsReporter.recordBehavioralAnomaly(
+                        code = "apk_install_failed_${item.id}",
+                        expectedOutcome = "Скачать и установить ${item.title} (${item.githubRepo}) с GitHub",
+                        actualOutcome = reason.ifBlank { "Установка завершилась со статусом FAILED" },
+                        extra = mapOf("app" to item.title, "repo" to item.githubRepo, "pkg" to item.packageName)
+                    )
                     showToast(if (reason.isNotBlank()) reason else "❌ Не удалось установить ${item.title}")
                 }
             }
@@ -1911,6 +1928,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun openReportIssueOverlay(initialDraft: String = "") {
+        onUserInteraction()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.ReportIssue,
+                bugReportDraft = if (initialDraft.isNotBlank()) initialDraft else it.bugReportDraft,
+                isListening = false
+            )
+        }
+    }
+
+    fun updateBugReportDraft(text: String) {
+        _uiState.update { it.copy(bugReportDraft = text) }
+    }
+
+    fun onBugReportVoiceResult(spoken: String) {
+        val trimmed = spoken.trim()
+        if (trimmed.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                bugReportDraft = trimmed,
+                isListening = false,
+                diagnosticsStatus = "🎙️ Распознано — нажмите «ОТПРАВИТЬ ИИ-АГЕНТУ»"
+            )
+        }
+        showToast("🎙️ Записано: «$trimmed» — нажмите «ОТПРАВИТЬ ИИ-АГЕНТУ»")
+    }
+
+    fun submitUserBugReport(description: String, symptomTag: String = "general") {
+        onUserInteraction()
+        if (_uiState.value.isSendingDiagnostics) return
+        _uiState.update {
+            it.copy(
+                isSendingDiagnostics = true,
+                diagnosticsStatus = "⏳ Отправляю задачу облачному ИИ-агенту..."
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val (ok, msg) = DiagnosticsReporter.sendUserBugReport(
+                    context = appContext,
+                    userDescription = description,
+                    symptomTag = symptomTag
+                )
+                _uiState.update {
+                    it.copy(
+                        bugReportDraft = if (ok) "" else it.bugReportDraft,
+                        diagnosticsStatus = DiagnosticsReporter.getLastUploadStatus(appContext)
+                            .ifBlank { if (ok) "Отправлено ИИ-агенту" else "В очереди" }
+                    )
+                }
+                showToast(msg)
+            } finally {
+                _uiState.update { it.copy(isSendingDiagnostics = false) }
+            }
+        }
+    }
+
     fun sendDiagnosticsToCloud(note: String = "Ручная отправка диагностики с ТВ") {
         onUserInteraction()
         if (_uiState.value.isSendingDiagnostics) return
@@ -2455,10 +2530,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return true
         }
 
-        // 6. Отправка диагностики неисправностей в облако голосом
+        // 6. Отправка жалобы о неисправности или диагностики в облако голосом
+        if (cleanQuery.contains("сообщ") && (cleanQuery.contains("проблем") || cleanQuery.contains("ошибк") || cleanQuery.contains("неисправ") || cleanQuery.contains("баг")) ||
+            cleanQuery.startsWith("не работает ") ||
+            cleanQuery.startsWith("ошибка ") ||
+            cleanQuery.startsWith("баг ") ||
+            cleanQuery.contains("почини ")
+        ) {
+            replyAndSpeak("Записала описание неисправности и отправляю облачному ИИ-агенту для исправления.", dismissAfter = true)
+            submitUserBugReport(description = rawQuery, symptomTag = "voice_complaint")
+            return true
+        }
         if (cleanQuery.contains("диагностик") || cleanQuery.contains("отправь лог") || cleanQuery.contains("отправить лог")) {
-            replyAndSpeak("Собираю и отправляю диагностику устройства в облако для анализа.", dismissAfter = true)
-            sendDiagnosticsToCloud(note = "Голосовая отправка диагностики: $rawQuery")
+            replyAndSpeak("Открываю окно отправки неисправности ИИ-агенту.", dismissAfter = false)
+            openReportIssueOverlay()
             return true
         }
 
@@ -2590,8 +2675,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { appContext.startActivity(intent) }
-                .onFailure { showToast("Не удалось открыть $fallbackLabel") }
+                .onFailure { err ->
+                    DiagnosticsReporter.recordBehavioralAnomaly(
+                        code = "app_launch_exception",
+                        expectedOutcome = "Запустить приложение $fallbackLabel ($pkg)",
+                        actualOutcome = "startActivity выбросил ${err.javaClass.simpleName}: ${err.message}",
+                        extra = mapOf("pkg" to pkg)
+                    )
+                    showToast("Не удалось открыть $fallbackLabel")
+                }
         } else {
+            DiagnosticsReporter.recordBehavioralAnomaly(
+                code = "app_launch_no_intent",
+                expectedOutcome = "Найти launcher Intent для $fallbackLabel ($pkg)",
+                actualOutcome = "getLeanbackLaunchIntentForPackage и getLaunchIntentForPackage вернули null",
+                extra = mapOf("pkg" to pkg)
+            )
             showToast("Приложение $fallbackLabel не найдено")
         }
     }

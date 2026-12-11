@@ -186,6 +186,8 @@ class VoiceButtonService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var cachedStockHomePackages: Set<String> = KNOWN_STOCK_HOME_PACKAGES
     private var lastHomeRedirectElapsedMs: Long = 0L
+    private var homeRedirectBurstCount: Int = 0
+    private var homeRedirectBurstStartMs: Long = 0L
     private var lastVoiceRedirectElapsedMs: Long = 0L
     private var lastRemoteActionElapsedMs: Long = 0L
     private var serviceConnectedElapsedMs: Long = 0L
@@ -259,6 +261,19 @@ class VoiceButtonService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastHomeRedirectElapsedMs < 350L) return
         lastHomeRedirectElapsedMs = now
+        if (now - homeRedirectBurstStartMs > 8_000L) {
+            homeRedirectBurstStartMs = now
+            homeRedirectBurstCount = 1
+        } else {
+            homeRedirectBurstCount += 1
+            if (homeRedirectBurstCount == 5) {
+                DiagnosticsReporter.recordBehavioralAnomaly(
+                    code = "home_redirect_loop",
+                    expectedOutcome = "Однократный переход в New Smart по кнопке Домой",
+                    actualOutcome = "5 подряд перехватов домашнего экрана за 8 секунд (возможен конфликт системного лаунчера/setupwraith)"
+                )
+            }
+        }
 
         val homeIntent = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
@@ -415,6 +430,7 @@ class VoiceButtonService : AccessibilityService() {
 
         if (isAssistKey) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                DiagnosticsReporter.recordKeyTrace(event.keyCode, "Global", "VoiceButtonService.assist")
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastVoiceRedirectElapsedMs >= 550L) {
                     lastVoiceRedirectElapsedMs = now

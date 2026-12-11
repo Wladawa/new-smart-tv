@@ -48,6 +48,7 @@ object DiagnosticsReporter {
     private const val KEY_LAST_UPLOAD_STATUS = "last_upload_status"
 
     private const val MAX_BREADCRUMBS = 50
+    private const val MAX_KEY_EVENTS = 20
     private const val MAX_PENDING_FILES = 10
     private const val FINGERPRINT_COOLDOWN_MS = 6L * 60L * 60L * 1000L // 6 часов
     private const val MAX_AUTO_REPORTS_PER_DAY = 5
@@ -57,6 +58,8 @@ object DiagnosticsReporter {
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val breadcrumbsLock = Any()
     private val breadcrumbs = ArrayDeque<String>(MAX_BREADCRUMBS + 4)
+    private val keyTraceLock = Any()
+    private val keyTrace = ArrayDeque<String>(MAX_KEY_EVENTS + 4)
 
     @Volatile
     private var appContext: Context? = null
@@ -152,6 +155,129 @@ object DiagnosticsReporter {
     private fun snapshotBreadcrumbs(): List<String> {
         synchronized(breadcrumbsLock) {
             return breadcrumbs.toList()
+        }
+    }
+
+    /**
+     * Записывает аппаратный keyCode и контекст экрана в лёгкий кольцевой буфер (последние 20 нажатий),
+     * чтобы при логическом сбое или жалобе пользователя облачный ИИ-агент видел точные коды клавиш пульта.
+     */
+    fun recordKeyTrace(keyCode: Int, screen: String, handledBy: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val line = "$time key=$keyCode screen=$screen -> $handledBy"
+        synchronized(keyTraceLock) {
+            if (keyTrace.size >= MAX_KEY_EVENTS) {
+                keyTrace.removeFirst()
+            }
+            keyTrace.addLast(line)
+        }
+    }
+
+    private fun snapshotKeyTrace(): List<String> {
+        synchronized(keyTraceLock) {
+            return keyTrace.toList()
+        }
+    }
+
+    /**
+     * Фиксирует логическую аномалию: действие пользователя (нажатие кнопки, установка APK, громкость,
+     * запуск приложения, голосовой ввод) не дало ожидаемого результата по логике приложения.
+     */
+    fun recordBehavioralAnomaly(
+        code: String,
+        expectedOutcome: String,
+        actualOutcome: String,
+        extra: Map<String, String> = emptyMap()
+    ) {
+        val ctx = appContext ?: return
+        val fullMsg = "Ожидалось: $expectedOutcome | Фактически: $actualOutcome"
+        breadcrumb("ANOMALY", "$code — $fullMsg")
+        if (!isAutoReportEnabled(ctx)) return
+
+        ioScope.launch {
+            runCatching {
+                val fingerprint = DiagnosticsSanitizer.computeFingerprint(
+                    category = "anomaly",
+                    code = code,
+                    stackTraceOrMessage = "$code|$actualOutcome"
+                )
+                if (!allowAutoReportForFingerprint(ctx, fingerprint)) {
+                    return@launch
+                }
+                val mergedExtra = LinkedHashMap<String, String>(extra).apply {
+                    put("expected", expectedOutcome)
+                    put("actual", actualOutcome)
+                }
+                val payload = buildReportJson(
+                    ctx = ctx,
+                    severity = "anomaly",
+                    category = "behavioral_anomaly",
+                    code = code,
+                    message = fullMsg,
+                    stackTrace = "",
+                    fingerprint = fingerprint,
+                    includeOwnLogcat = true,
+                    extra = mergedExtra
+                )
+                writePendingReport(ctx, "anom_${System.currentTimeMillis()}_$fingerprint.json", payload)
+                flushPendingReports()
+            }
+        }
+    }
+
+    /**
+     * Отправляет осознанное описание неисправности от пользователя (голосом или текстом с ТВ / :8080)
+     * с категорией user_report и уникальным fingerprint, чтобы облачный ИИ-агент сразу взял задачу в работу.
+     */
+    suspend fun sendUserBugReport(
+        context: Context,
+        userDescription: String,
+        symptomTag: String = "general"
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val cleanDesc = userDescription.trim().ifBlank { "Пользователь сообщил о неисправности без текста" }
+        val safeTag = symptomTag.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]"), "").ifBlank { "general" }
+        // Уникальный fingerprint на каждую конкретную жалобу пользователя (по тексту + модели)
+        val fingerprint = DiagnosticsSanitizer.computeFingerprint(
+            category = "user_report",
+            code = safeTag,
+            stackTraceOrMessage = "${Build.MODEL}|$cleanDesc|${System.currentTimeMillis() / 600_000L}"
+        )
+        val payload = buildReportJson(
+            ctx = context.applicationContext,
+            severity = "user-bug",
+            category = "user_report",
+            code = "user_$safeTag",
+            message = cleanDesc,
+            stackTrace = "",
+            fingerprint = fingerprint,
+            includeOwnLogcat = true,
+            extra = mapOf(
+                "symptom_tag" to safeTag,
+                "report_source" to "user_tv_ui"
+            )
+        )
+        val jsonText = payload.toString(2)
+        runCatching {
+            File(context.filesDir, "last_diagnostics.json").writeText(jsonText, Charsets.UTF_8)
+        }
+
+        val endpoint = getEndpointUrl(context)
+        if (endpoint.isBlank()) {
+            saveLastUploadStatus("Сохранено локально (нет URL облака)")
+            return@withContext false to "Описание сохранено локально (укажите URL Cloudflare Worker в :8080)."
+        }
+
+        val (ok, reply) = postJsonToCloud(endpoint, getAppSecret(context), jsonText)
+        if (ok) {
+            val status = if (reply.isNotBlank()) "Задача отправлена ИИ-агенту ($reply)" else "Задача отправлена ИИ-агенту"
+            saveLastUploadStatus(status)
+            true to "✅ $status"
+        } else {
+            // Если нет сети — сохраняем в очередь, чтобы отправить автоматически при появлении интернета
+            writePendingReport(context.applicationContext, "user_${System.currentTimeMillis()}_$fingerprint.json", payload)
+            val status = "Сохранено в очередь ($reply)"
+            saveLastUploadStatus(status)
+            false to "⚠️ Нет связи ($reply) — отчёт в очереди и уйдёт автоматически."
         }
     }
 
@@ -408,8 +534,11 @@ object DiagnosticsReporter {
         val crumbsArr = JSONArray()
         snapshotBreadcrumbs().forEach { crumbsArr.put(it) }
 
+        val keysArr = JSONArray()
+        snapshotKeyTrace().forEach { keysArr.put(it) }
+
         return JSONObject().apply {
-            put("schema", 1)
+            put("schema", 2)
             put("timestamp_utc", isoTime)
             put("app_id", BuildConfig.APPLICATION_ID)
             put("app_version", BuildConfig.VERSION_NAME)
@@ -424,6 +553,9 @@ object DiagnosticsReporter {
             }
             put("device", deviceObj)
             put("breadcrumbs", crumbsArr)
+            if (keysArr.length() > 0) {
+                put("key_trace", keysArr)
+            }
             if (extraObj.length() > 0) {
                 put("extra", extraObj)
             }

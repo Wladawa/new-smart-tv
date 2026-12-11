@@ -19,6 +19,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,7 +35,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -369,6 +376,180 @@ fun UsbStorageOverlay(
         Spacer(modifier = Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Stage3Button(text = "ЗАКРЫТЬ", onClick = onDismiss)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun ReportIssueOverlay(
+    draftText: String,
+    isListening: Boolean,
+    isSending: Boolean,
+    statusText: String?,
+    onDraftChange: (String) -> Unit,
+    onStartVoiceDescribe: () -> Unit,
+    onSubmitReport: (description: String, symptomTag: String) -> Unit,
+    onBackToSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedTag by remember { mutableStateOf("general") }
+    var isEditingText by remember { mutableStateOf(false) }
+    val voiceFocus = remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    val sendFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        delay(60)
+        runCatching { voiceFocus.requestFocus() }
+    }
+
+    LaunchedEffect(isEditingText) {
+        if (isEditingText) {
+            delay(40)
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        } else {
+            keyboardController?.hide()
+        }
+    }
+
+    val quickSymptoms = remember {
+        listOf(
+            Triple("voice", "🎙️ Микрофон / голос", "Проблема с кнопкой микрофона или голосовым поиском"),
+            Triple("install", "📦 Установка с GitHub", "Не скачивается или не устанавливается приложение с GitHub"),
+            Triple("iptv", "📺 IPTV (звук / видео)", "Проблема в встроенном IPTV-плеере (звук, видео или кнопки пульта)"),
+            Triple("home", "🏠 Кнопка Домой / фокус", "Сбои кнопки Домой, потеря фокуса D-Pad или возврат на стоковый экран"),
+            Triple("cinema", "🎬 Открытие фильма", "Фильм не открывается в выбранном кинотеатре (Lampa / ViewBox / NUM)")
+        )
+    }
+
+    val panelShape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 520.dp, max = 760.dp)
+            .clip(panelShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
+                )
+            )
+            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
+            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        Text(
+            text = "🐞 Сообщить о неисправности ИИ-агенту",
+            color = Color.White,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Опишите голосом или текстом, что не сработало — приложатся логи, коды нажатых кнопок и параметры ТВ. Облачный ИИ-агент разберёт проблему и выпустит фикс в обновлении.",
+            color = Color(0xFF93C5FD),
+            fontSize = 13.5.sp
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Быстрый выбор симптома (по желанию):",
+            color = GlassColors.TextSecondary,
+            fontSize = 13.sp
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            items(items = quickSymptoms, key = { it.first }) { (tag, chipLabel, templateText) ->
+                Stage3Button(
+                    text = if (selectedTag == tag) "✓ $chipLabel" else chipLabel,
+                    onClick = {
+                        selectedTag = tag
+                        if (draftText.isBlank() || quickSymptoms.any { it.third == draftText }) {
+                            onDraftChange(templateText)
+                        }
+                    }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        if (isEditingText) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x520F172A))
+                    .border(2.dp, GlassColors.BorderFocused, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                if (draftText.isEmpty()) {
+                    Text(
+                        text = "Например: при нажатии микрофона в IPTV ничего не происходит...",
+                        color = GlassColors.TextSecondary,
+                        fontSize = 14.5.sp
+                    )
+                }
+                BasicTextField(
+                    value = draftText,
+                    onValueChange = onDraftChange,
+                    cursorBrush = SolidColor(GlassColors.AccentCyan),
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            isEditingText = false
+                            runCatching { sendFocus.requestFocus() }
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocus)
+                )
+            }
+        } else {
+            Stage3OptionRow(
+                text = if (draftText.isNotBlank()) "✏️ $draftText" else "⌨️ Нажмите OK, чтобы ввести описание текстом...",
+                onClick = { isEditingText = true }
+            )
+        }
+
+        if (!statusText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = statusText,
+                color = Color(0xFF7DD3FC),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Stage3Button(
+                text = if (isListening) "🎙️ СЛУШАЮ..." else "🎙️ ОПИСАТЬ ГОЛОСОМ",
+                onClick = onStartVoiceDescribe,
+                modifier = Modifier.focusRequester(voiceFocus)
+            )
+            Stage3Button(
+                text = if (isSending) "⏳ ОТПРАВЛЯЮ..." else "☁️ ОТПРАВИТЬ ИИ-АГЕНТУ",
+                onClick = {
+                    val desc = draftText.trim().ifBlank {
+                        quickSymptoms.firstOrNull { it.first == selectedTag }?.third
+                            ?: "Пользователь сообщил о неисправности в New Smart"
+                    }
+                    onSubmitReport(desc, selectedTag)
+                },
+                modifier = Modifier.focusRequester(sendFocus)
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Stage3Button(text = "◄ НАЗАД", onClick = onBackToSettings)
         }
     }
 }

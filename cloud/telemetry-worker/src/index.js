@@ -112,6 +112,16 @@ function formatIssueBody(report) {
     lines.push("", "#### Stack Trace", "```text", redact(report.stack_trace, 6000), "```");
   }
 
+  if (report.extra && typeof report.extra === "object" && Object.keys(report.extra).length > 0) {
+    const extraLines = Object.entries(report.extra).map(([k, v]) => `- **${redact(k, 40)}:** ${redact(v, 500)}`);
+    lines.push("", "#### Контекст действия (Expected vs Actual)", ...extraLines);
+  }
+
+  const keyTrace = Array.isArray(report.key_trace) ? report.key_trace.slice(-20) : [];
+  if (keyTrace.length > 0) {
+    lines.push("", "#### Последние нажатия пульта (Key Trace)", "```text", redact(keyTrace.join("\n"), 2500), "```");
+  }
+
   if (crumbs.length > 0) {
     lines.push("", "#### Последние события (Breadcrumbs)", "```text", redact(crumbs.join("\n"), 4000), "```");
   }

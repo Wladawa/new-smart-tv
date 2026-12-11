@@ -567,11 +567,31 @@ fun IptvPlayerOverlay(
                         val am = audioManager
                         if (am != null && !am.isVolumeFixed) {
                             if (keyEvent.type == KeyEventType.KeyDown) {
+                                val beforeVol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+                                val maxVol = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
                                 when (code) {
-                                    AndroidKeyEvent.KEYCODE_VOLUME_UP ->
+                                    AndroidKeyEvent.KEYCODE_VOLUME_UP -> {
                                         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                                    AndroidKeyEvent.KEYCODE_VOLUME_DOWN ->
+                                        val afterVol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+                                        if (beforeVol in 0 until maxVol && afterVol == beforeVol) {
+                                            com.example.smarttvtuner.DiagnosticsReporter.recordBehavioralAnomaly(
+                                                code = "iptv_volume_up_no_effect",
+                                                expectedOutcome = "Увеличение громкости STREAM_MUSIC в IPTV (было $beforeVol из $maxVol)",
+                                                actualOutcome = "Громкость STREAM_MUSIC осталась $afterVol после adjustStreamVolume"
+                                            )
+                                        }
+                                    }
+                                    AndroidKeyEvent.KEYCODE_VOLUME_DOWN -> {
                                         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                                        val afterVol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+                                        if (beforeVol > 0 && afterVol == beforeVol) {
+                                            com.example.smarttvtuner.DiagnosticsReporter.recordBehavioralAnomaly(
+                                                code = "iptv_volume_down_no_effect",
+                                                expectedOutcome = "Уменьшение громкости STREAM_MUSIC в IPTV (было $beforeVol)",
+                                                actualOutcome = "Громкость STREAM_MUSIC осталась $afterVol после adjustStreamVolume"
+                                            )
+                                        }
+                                    }
                                     AndroidKeyEvent.KEYCODE_VOLUME_MUTE -> {
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                                             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
@@ -585,6 +605,13 @@ fun IptvPlayerOverlay(
                     }
 
                     if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (keyEvent.nativeKeyEvent.repeatCount == 0 && code !in setOf(
+                            AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                            AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                        )
+                    ) {
+                        com.example.smarttvtuner.DiagnosticsReporter.recordKeyTrace(code, "IPTV", "IptvPlayerOverlay")
+                    }
 
                     if (isQuickControlsOpen) {
                         if (code == AndroidKeyEvent.KEYCODE_BACK || code == AndroidKeyEvent.KEYCODE_MENU || code == AndroidKeyEvent.KEYCODE_INFO) {

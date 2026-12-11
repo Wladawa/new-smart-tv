@@ -228,7 +228,9 @@ class MainActivity : ComponentActivity() {
                     onReturnToStockTv = viewModel::returnToStockAndroidTv,
                     onTrimCaches = viewModel::trimCachesViaAdb,
                     onCheckSelfUpdate = viewModel::checkAndInstallSelfUpdate,
-                    onSendDiagnostics = viewModel::sendDiagnosticsToCloud,
+                    onOpenReportIssue = viewModel::openReportIssueOverlay,
+                    onUpdateBugReportDraft = viewModel::updateBugReportDraft,
+                    onSubmitUserBugReport = viewModel::submitUserBugReport,
                     onToggleAutoDiagnostics = viewModel::toggleAutoDiagnostics,
                     onOpenRemoteButtons = viewModel::openRemoteButtonsSetup,
                     onStartCaptureRemoteKey = viewModel::startCapturingRemoteKey,
@@ -274,7 +276,8 @@ class MainActivity : ComponentActivity() {
         if (now - lastVoiceKeyTriggerElapsedMs < 350L) return
         lastVoiceKeyTriggerElapsedMs = now
         viewModel.onUserInteraction()
-        if (viewModel.uiState.value.activeOverlay is ActiveOverlay.AiAssistant) {
+        val overlay = viewModel.uiState.value.activeOverlay
+        if (overlay is ActiveOverlay.AiAssistant || overlay is ActiveOverlay.ReportIssue) {
             startSystemVoiceRecognition()
         } else {
             viewModel.openAiAssistant(autoStartVoice = true)
@@ -326,6 +329,15 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("GestureBackNavigation")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         viewModel.onUserInteraction()
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            event.keyCode !in setOf(
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT
+            )
+        ) {
+            val screenName = viewModel.uiState.value.activeOverlay::class.simpleName ?: "Home"
+            DiagnosticsReporter.recordKeyTrace(event.keyCode, screenName, "MainActivity.dispatchKeyEvent")
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_HOME -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -505,7 +517,11 @@ class MainActivity : ComponentActivity() {
                                 // ВСЕГДА закрываем и уничтожаем SpeechRecognizer сразу после получения фразы!
                                 stopDirectSpeech()
                                 if (!spoken.isNullOrEmpty()) {
-                                    viewModel.handleUserAiQuery(spoken)
+                                    if (viewModel.uiState.value.activeOverlay is ActiveOverlay.ReportIssue) {
+                                        viewModel.onBugReportVoiceResult(spoken)
+                                    } else {
+                                        viewModel.handleUserAiQuery(spoken)
+                                    }
                                 } else {
                                     viewModel.updateSpeechUi("⚠️ Не удалось распознать речь.", listening = false)
                                 }
