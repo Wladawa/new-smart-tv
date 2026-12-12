@@ -92,7 +92,8 @@ data class DeviceQuirkProfile(
     val katnissReleaseDelayMs: Long = 280L,
     val disableSetupWraithOnHomePin: Boolean = false,
     val forceStreamMusicVolumeAdjust: Boolean = false,
-    val interceptBrandedGlobalKeyApps: Boolean = false
+    val interceptBrandedGlobalKeyApps: Boolean = false,
+    val forceShortIdleSleepTimeout: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -102,6 +103,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY = "xiaomi_hyperos_tv_mic_release_delay"
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
+    const val QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP = "xiaomi_stick_4k_idle_sleep_fix"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -145,6 +147,14 @@ object DeviceQuirks {
                 DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
                 DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
             )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP,
+            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): принудительное включение таймаута спящего режима при 15 минутах бездействия",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
+            )
         )
     )
 
@@ -159,7 +169,8 @@ object DeviceQuirks {
             katnissReleaseDelayMs = if (QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active) 380L else 280L,
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
-            interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active
+            interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
+            forceShortIdleSleepTimeout = QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP in active
         )
     }
 
