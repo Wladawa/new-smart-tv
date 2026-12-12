@@ -41,10 +41,19 @@ jobs:
       (
         github.event_name == 'issues' &&
         (
-          contains(github.event.issue.labels.*.name, 'auto-bug') ||
-          contains(github.event.issue.labels.*.name, 'feature-request') ||
-          contains(github.event.issue.labels.*.name, 'cat:feature_request') ||
-          contains(github.event.issue.labels.*.name, 'approved')
+          (
+            github.event.action == 'opened' &&
+            (
+              contains(github.event.issue.labels.*.name, 'auto-bug') ||
+              contains(github.event.issue.labels.*.name, 'feature-request') ||
+              contains(github.event.issue.labels.*.name, 'cat:feature_request')
+            )
+          ) ||
+          (
+            github.event.action == 'labeled' &&
+            github.event.label.name == 'approved' &&
+            github.event.sender.login == github.repository_owner
+          )
         ) &&
         !contains(github.event.issue.labels.*.name, 'ai-fixed') &&
         !contains(github.event.issue.labels.*.name, 'ai-implemented')
@@ -305,7 +314,24 @@ jobs:
 
           git config user.name "New Smart Cloud Agent"
           git config user.email "cloud-agent@users.noreply.github.com"
-          git add app/src app/build.gradle.kts
+
+          # Журнал исправлений облачного агента (автоматически подтягивается локальной синхронизацией!)
+          UTC_NOW=$(date -u +"%Y-%m-%d %H:%M UTC")
+          CHANGED_LIST=$(git diff --name-only app/src app/build.gradle.kts | tr '\n' ', ' | sed 's/, $//')
+          if [ ! -f CLOUD_AGENT_LOG.md ]; then
+            echo "# Журнал автономных изменений облачного ИИ-агента New Smart" > CLOUD_AGENT_LOG.md
+            echo "" >> CLOUD_AGENT_LOG.md
+          fi
+          cat >> CLOUD_AGENT_LOG.md << LOGEOF
+          ## ${new_tag} (code ${new_version_code}) — Issue #${ISSUE_NUM} (${UTC_NOW})
+          - **Тип:** ${OUTCOME}
+          - **Описание:** ${FIX_SUMMARY}
+          - **Release Notes:** ${CHANGELOG_RU}
+          - **Изменённые файлы:** ${CHANGED_LIST}
+
+          LOGEOF
+
+          git add app/src app/build.gradle.kts CLOUD_AGENT_LOG.md
           if [ "$OUTCOME" = "feature_ready" ]; then
             COMMIT_PREFIX="feat"
             RELEASE_SECTION="### 💡 Новая функция (утверждена владельцем и реализована ИИ-агентом)"

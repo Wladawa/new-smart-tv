@@ -1,10 +1,11 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$Token,
     [string]$Repo = "Wladawa/new-smart-tv",
     [string]$Branch = "main",
-    [string]$CommitMessage = "Sync full New Smart v1.4.0 source code, unit tests & cloud agent",
-    [switch]$SkipWorkflows
+    [string]$CommitMessage = "Sync full New Smart source code, unit tests & cloud agent",
+    [switch]$SkipWorkflows,
+    [switch]$ForceOverwrite
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,8 +19,27 @@ $headers = @{
 }
 
 $root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
+$stateFile = Join-Path $root ".cloud_sync_state.json"
+
+$refResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/git/ref/heads/$Branch" -Headers $headers -Method Get
+$headCommitSha = [string]$refResp.object.sha
+
+# Защита от случайной перезаписи коммитов облачного ИИ-агента!
+if (-not $ForceOverwrite -and (Test-Path $stateFile)) {
+    try {
+        $st = Get-Content $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $lastSynced = [string]$st.lastSyncedSha
+        if (-not [string]::IsNullOrWhiteSpace($lastSynced) -and $lastSynced -ne $headCommitSha) {
+            Write-Error "STOP! GitHub ($Branch) продвинулся вперёд (remote=$($headCommitSha.Substring(0,7)) != local_synced=$($lastSynced.Substring(0,7))). Возможно, облачный ИИ-агент внёс исправления! Сначала запустите: powershell -ExecutionPolicy Bypass -File scripts\sync_from_github.ps1 (или передайте -ForceOverwrite, если перезапись намеренна)."
+            exit 2
+        }
+    } catch {
+        if ($_.Exception.Message -like "STOP!*") { throw }
+    }
+}
+
 $excludeDirs = @('.git', '.gradle', '.idea', 'build', 'app\build', 'signing', 'backups', 'release', 'captures', '.kotlin', 'tv_dump')
-$excludeFiles = @('local.properties', 'keystore.properties', 'fixer_report.md', 'tv_ip.txt')
+$excludeFiles = @('local.properties', 'keystore.properties', 'fixer_report.md', 'tv_ip.txt', '.cloud_sync_state.json', 'CLOUD_AGENT_STATE.md')
 
 $files = Get-ChildItem -Path $root -Recurse -File | Where-Object {
     $rel = $_.FullName.Substring($root.Length + 1)
@@ -35,8 +55,6 @@ $files = Get-ChildItem -Path $root -Recurse -File | Where-Object {
 
 Write-Output "Preparing atomic push of $($files.Count) clean files to $Repo ($Branch)..."
 
-$refResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/git/ref/heads/$Branch" -Headers $headers -Method Get
-$headCommitSha = $refResp.object.sha
 $commitResp = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/git/commits/$headCommitSha" -Headers $headers -Method Get
 $baseTreeSha = $commitResp.tree.sha
 
@@ -92,5 +110,14 @@ $updateRefBody = @{
 $updateRefBytes = [System.Text.Encoding]::UTF8.GetBytes($updateRefBody)
 Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/git/refs/heads/$Branch" `
     -Headers $headers -Method Patch -ContentType "application/json; charset=utf-8" -Body $updateRefBytes | Out-Null
+
+# Обновляем локальный маркер синхронизации после успешного пуша
+$stateObj = @{
+    repo          = $Repo
+    branch        = $Branch
+    lastSyncedSha = $newCommit.sha
+    syncedAt      = (Get-Date -Format "o")
+} | ConvertTo-Json -Depth 3
+[System.IO.File]::WriteAllText($stateFile, $stateObj, (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Output "SUCCESS! Commit $($newCommit.sha) pushed to $Repo ($Branch)"

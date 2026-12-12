@@ -35,7 +35,7 @@ FORBIDDEN_EXACT = {
     "app/src/main/res/xml/voice_service_config.xml",
     "app/build.gradle.kts",
 }
-GEMINI_MODELS = ["gemini-2.5-pro", "gemini-3.5-flash", "gemini-2.5-flash"]
+GEMINI_MODELS = ["gemini-2.5-pro", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
 MAX_FILES_PER_FEATURE = 6
@@ -113,7 +113,19 @@ def validate_device_isolation(plan: dict, edits: list[dict], touched: list[str],
                 "При добавлении правила в DeviceQuirks.kt обязательно добавь юнит-тест в DeviceQuirksTest.kt, "
                 "подтверждающий, что квирк срабатывает ТОЛЬКО на проблемном устройстве и НЕ затрагивает остальные."
             )
-        return True, "OK (device-scoped via DeviceQuirks)"
+        runtime_callers = [
+            p for p in touched
+            if p.startswith("app/src/main/java/") and p != DEVICE_QUIRKS_PATH
+        ]
+        if DEVICE_QUIRKS_PATH in touched and not runtime_callers:
+            return (
+                False,
+                "Патч-пустышка (placebo quirk): ты добавил правило в DeviceQuirks.kt, но НЕ вызвал его ни в одном "
+                "рабочем файле приложения! Обязательно подключи новый флаг DeviceQuirks в реальном коде "
+                "(например LauncherViewModel.kt / MainActivity.kt / VoiceButtonService.kt / IptvPlayerOverlay.kt), "
+                "чтобы исправление реально работало на устройстве."
+            )
+        return True, "OK (device-scoped via DeviceQuirks + wired in runtime caller)"
 
     if fix_scope == "universal":
         # Для не-крэш багов на аппаратно-зависимых файлах требуем явную изоляцию под устройство,
@@ -262,7 +274,8 @@ def write_report(md: str):
 
 
 def main():
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip().splitlines()[-1].strip()
+    raw_api_lines = [ln.strip() for ln in os.environ.get("GEMINI_API_KEY", "").replace("\r", "").splitlines() if ln.strip()]
+    api_key = raw_api_lines[-1] if raw_api_lines else ""
     if "=" in api_key and api_key.upper().startswith("DEFAULT_GEMINI_API_KEY="):
         api_key = api_key.split("=", 1)[1].strip()
     issue_num = os.environ.get("ISSUE_NUMBER", "0")
