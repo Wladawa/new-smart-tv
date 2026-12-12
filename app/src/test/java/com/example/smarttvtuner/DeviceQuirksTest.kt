@@ -118,6 +118,19 @@ class DeviceQuirksTest {
     }
 
     @Test
+    fun afkrAndMiBox3RemotePassthrough_activatesOnlyOnTargetBoxes() {
+        assertTrue(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).bypassAccessibilityKeyFilterForRemote)
+        assertTrue(DeviceQuirks.resolve(XIAOMI_MI_BOX_3).bypassAccessibilityKeyFilterForRemote)
+
+        for (other in listOf(XIAOMI_TV_STICK_4K, XIAOMI_MI_BOX_4, XIAOMI_TV_HYPEROS_14, GENERIC_HEALTHY_SONY)) {
+            assertFalse(
+                "bypassAccessibilityKeyFilterForRemote must be false on ${other.model}",
+                DeviceQuirks.resolve(other).bypassAccessibilityKeyFilterForRemote
+            )
+        }
+    }
+
+    @Test
     fun healthyReferenceDevices_haveZeroUnexpectedQuirks() {
         assertTrue(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).activeQuirkIds.isEmpty())
     }

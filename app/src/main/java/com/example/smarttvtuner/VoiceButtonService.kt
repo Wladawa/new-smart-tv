@@ -1,6 +1,7 @@
 package com.example.smarttvtuner
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
@@ -140,6 +141,7 @@ class VoiceButtonService : AccessibilityService() {
             "com.google.android.permissioncontroller",
             "com.android.permissioncontroller",
             "com.xiaomi.gtv.settings",
+            "com.droidlogic.googletv.settings",
             "com.xiaomi.tvqs.overseas",
             "com.xiaomi.tv.settings",
             "com.mitv.settings",
@@ -216,6 +218,20 @@ class VoiceButtonService : AccessibilityService() {
             lastSettingsWindowElapsedMs = serviceConnectedElapsedMs
             refreshDynamicHomePackages()
             RemoteButtonManager.ensureLoaded(this)
+            // Изолированный квирк для Xiaomi MiTV-AFKR0 (jaws) и Mi Box 3 (once):
+            // убираем FLAG_REQUEST_FILTER_KEY_EVENTS из живой службы, чтобы аппаратные кнопки
+            // Volume +/- и Power пульта Xiaomi RC не проходили через AccessibilityInputFilter.
+            // Перехват микрофона (katniss) и возврата на штатный экран продолжает работать через onAccessibilityEvent.
+            if (DeviceQuirks.resolve(this).bypassAccessibilityKeyFilterForRemote) {
+                runCatching {
+                    val info = serviceInfo
+                    if (info != null && (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) != 0) {
+                        info.flags = info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+                        serviceInfo = info
+                        DiagnosticsReporter.breadcrumb("ACC", "Cleared FLAG_REQUEST_FILTER_KEY_EVENTS via DeviceQuirk")
+                    }
+                }
+            }
             DiagnosticsReporter.breadcrumb("ACC", "VoiceButtonService connected")
         }.onFailure { err ->
             DiagnosticsReporter.recordNonFatal("accessibility", "service_connect_error", "onServiceConnected failed", err)
@@ -470,6 +486,17 @@ class VoiceButtonService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        // Системные кнопки громкости и питания НИКОГДА не перехватываем — отдаём напрямую системе/HDMI-CEC
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE ||
+            event.keyCode == KeyEvent.KEYCODE_POWER ||
+            event.keyCode == KeyEvent.KEYCODE_SLEEP ||
+            event.keyCode == KeyEvent.KEYCODE_WAKEUP
+        ) {
+            return false
+        }
+
         // 1. Режим захвата кнопки пульта в экране «Кнопки пульта»
         val capture = keyCaptureListener
         if (capture != null && RemoteButtonPolicy.isRemappableKeyCode(event.keyCode)) {

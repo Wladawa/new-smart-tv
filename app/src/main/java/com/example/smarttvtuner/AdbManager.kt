@@ -264,6 +264,43 @@ class AdbManager(private val context: Context) {
     @Volatile
     private var pendingSystemInstall: PendingSystemInstall? = null
 
+    private val unknownSourcesPromptedApps: MutableSet<String> =
+        java.util.Collections.synchronizedSet(mutableSetOf())
+
+    @Volatile
+    private var grantedMediaInstallOpsThisSession: Boolean = false
+
+    private val selfUpdatingMediaPackages = listOf(
+        "ru.yourok.torrserve",
+        "ru.yourok.torrserve.silo",
+        "ru.yourok.torrserve.matriX",
+        "top.rootu.lampa",
+        "ru.yourok.num",
+        "com.liskovsoft.smarttubetv.beta",
+        "com.teamsmart.videomanager.tv"
+    )
+
+    /**
+     * Выдаёт разрешение REQUEST_INSTALL_PACKAGES через локальный ADB для New Smart и установленных
+     * самообновляемых медиа-приложений (TorrServe, LAMPA, NUM, SmartTube), чтобы на Google TV /
+     * Android TV 8–11 не зацикливался системный экран «Неизвестные источники».
+     */
+    suspend fun ensureKnownMediaAppsCanInstallViaAdb(force: Boolean = false) {
+        if (!force && grantedMediaInstallOpsThisSession) return
+        val profile = TvPlatformDetector.detect(context)
+        if (profile.useZeroAdbMode || !isLocalAdbUsable()) return
+        val probe = executeShell("echo adb_ok", timeoutMs = 4_000L)
+        if (probe.isFailure || !probe.getOrDefault("").contains("adb_ok")) return
+
+        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+        for (pkg in selfUpdatingMediaPackages) {
+            if (isPackageInstalled(pkg)) {
+                executeShell("appops set $pkg REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+            }
+        }
+        grantedMediaInstallOpsThisSession = true
+    }
+
     fun tryResumePendingSystemInstall(): Pair<Boolean, String>? {
         val pending = pendingSystemInstall ?: return null
         if (!pending.apkFile.exists() || pending.apkFile.length() < 64 * 1024L) {
@@ -613,6 +650,15 @@ class AdbManager(private val context: Context) {
                 // 2. Чистая нативная установка без ADB (FileProvider + системный установщик)
                 keepForSystemInstaller = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    // Пробуем мгновенно выдать право через локальный ADB без открытия системного списка
+                    if (isLocalAdbUsable()) {
+                        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !context.packageManager.canRequestPackageInstalls() &&
+                    unknownSourcesPromptedApps.add(defaultPackageName)
+                ) {
                     pendingSystemInstall = PendingSystemInstall(
                         apkFile = tempFile,
                         appTitle = appTitle,
@@ -760,6 +806,7 @@ class AdbManager(private val context: Context) {
         executeShell("settings put secure voice_recognition_service $katnissRecognizer")
         executeShell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
+        ensureKnownMediaAppsCanInstallViaAdb(force = true)
 
         // 3.5. На Android 13/14 (Google TV / Xiaomi L50MB-APEU) снимаем блокировку ограниченных настроек,
         // чтобы AccessibilityService не сбрасывался системой после сторонней установки APK
@@ -1220,6 +1267,14 @@ class AdbManager(private val context: Context) {
                 // 2. На Google TV (Zero-ADB) и при недоступном ADB — системный установщик через FileProvider
                 keepForSystemInstaller = true
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    if (isLocalAdbUsable()) {
+                        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !context.packageManager.canRequestPackageInstalls() &&
+                    unknownSourcesPromptedApps.add(context.packageName)
+                ) {
                     pendingSystemInstall = PendingSystemInstall(
                         apkFile = tempFile,
                         appTitle = "New Smart $targetTag",
@@ -1460,6 +1515,9 @@ class AdbManager(private val context: Context) {
         val torrPkg = isAnyEditionInstalled(
             tunerAppFamilies["torrserve"] ?: listOf("ru.yourok.torrserve")
         ) ?: return@withContext false
+
+        // Заодно 1 раз за сессию выдаём TorrServe и медиа-приложениям право установки обновлений (через локальный ADB)
+        ensureKnownMediaAppsCanInstallViaAdb()
 
         // 1. Быстрый локальный пинг (350 мс)
         val alreadyAlive = runCatching {

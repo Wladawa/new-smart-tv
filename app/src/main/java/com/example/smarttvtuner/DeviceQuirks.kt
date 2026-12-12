@@ -94,7 +94,8 @@ data class DeviceQuirkProfile(
     val forceStreamMusicVolumeAdjust: Boolean = false,
     val interceptBrandedGlobalKeyApps: Boolean = false,
     val disableAutoPowerOffOnTvPanel: Boolean = false,
-    val preferIntentSpeechOnHyperOsTv: Boolean = false
+    val preferIntentSpeechOnHyperOsTv: Boolean = false,
+    val bypassAccessibilityKeyFilterForRemote: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -106,6 +107,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_HYPEROS_TV_VOICE = "xiaomi_hyperos_tv_intent_speech"
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
+    const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -175,6 +177,16 @@ object DeviceQuirks {
                 DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
                 DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
             )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH,
+            description = "Xiaomi TV Box S 2nd Gen (MiTV-AFKR0 / jaws) и Mi Box 3 (MIBOX3 / once): отключать FLAG_REQUEST_FILTER_KEY_EVENTS в AccessibilityService, чтобы аппаратные кнопки громкости и питания пульта Xiaomi RC проходили в систему напрямую",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AFKR", maxApi = 30),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "jaws", maxApi = 30),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MIBOX3", maxApi = 29),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "once", maxApi = 29)
+            )
         )
     )
 
@@ -191,7 +203,8 @@ object DeviceQuirks {
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
             disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
-            preferIntentSpeechOnHyperOsTv = false
+            preferIntentSpeechOnHyperOsTv = false,
+            bypassAccessibilityKeyFilterForRemote = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH in active
         )
     }
 

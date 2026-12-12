@@ -388,6 +388,12 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("GestureBackNavigation")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_POWER ||
+            event.keyCode == KeyEvent.KEYCODE_SLEEP ||
+            event.keyCode == KeyEvent.KEYCODE_WAKEUP
+        ) {
+            return super.dispatchKeyEvent(event)
+        }
         viewModel.onUserInteraction()
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
             event.keyCode !in setOf(
