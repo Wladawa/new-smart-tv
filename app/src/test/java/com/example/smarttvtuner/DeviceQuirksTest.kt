@@ -105,13 +105,16 @@ class DeviceQuirksTest {
     }
 
     @Test
-    fun miStick4kIdleSleepQuirk_activatesOnlyOnXiaomiTvStick4k() {
-        assertTrue(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).forceShortIdleSleepTimeout)
-        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_3).forceShortIdleSleepTimeout)
-        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_4).forceShortIdleSleepTimeout)
-        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).forceShortIdleSleepTimeout)
-        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).forceShortIdleSleepTimeout)
-        assertFalse(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).forceShortIdleSleepTimeout)
+    fun hyperOsTvPanelPowerAndVoiceQuirks_activateOnlyOnXiaomiHyperOsAndroid13Plus() {
+        val mztu0 = DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14)
+        assertTrue(mztu0.disableAutoPowerOffOnTvPanel)
+        assertTrue(mztu0.preferIntentSpeechOnHyperOsTv)
+
+        for (other in listOf(XIAOMI_TV_STICK_4K, XIAOMI_MI_BOX_3, XIAOMI_MI_BOX_4, XIAOMI_MI_BOX_S_2ND, GENERIC_HEALTHY_SONY)) {
+            val profile = DeviceQuirks.resolve(other)
+            assertFalse("disableAutoPowerOffOnTvPanel must be false on ${other.model}", profile.disableAutoPowerOffOnTvPanel)
+            assertFalse("preferIntentSpeechOnHyperOsTv must be false on ${other.model}", profile.preferIntentSpeechOnHyperOsTv)
+        }
     }
 
     @Test

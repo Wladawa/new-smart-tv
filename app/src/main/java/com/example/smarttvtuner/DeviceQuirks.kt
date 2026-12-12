@@ -93,7 +93,8 @@ data class DeviceQuirkProfile(
     val disableSetupWraithOnHomePin: Boolean = false,
     val forceStreamMusicVolumeAdjust: Boolean = false,
     val interceptBrandedGlobalKeyApps: Boolean = false,
-    val forceShortIdleSleepTimeout: Boolean = false
+    val disableAutoPowerOffOnTvPanel: Boolean = false,
+    val preferIntentSpeechOnHyperOsTv: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -101,9 +102,10 @@ data class DeviceQuirkProfile(
 object DeviceQuirks {
     const val QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH = "xiaomi_gtv11_setupwraith_home_hijack"
     const val QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY = "xiaomi_hyperos_tv_mic_release_delay"
+    const val QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER = "xiaomi_hyperos_tv_disable_auto_lock_screen"
+    const val QUIRK_XIAOMI_HYPEROS_TV_VOICE = "xiaomi_hyperos_tv_intent_speech"
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
-    const val QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP = "xiaomi_stick_4k_idle_sleep_fix"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -131,6 +133,32 @@ object DeviceQuirks {
             )
         ),
         DeviceQuirkRule(
+            id = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER,
+            description = "Xiaomi TV HyperOS (MiTV-MZTU0 / L32M..L75M, Android 13/14): отключить автовыключение экрана через GLOBAL_ACTION_LOCK_SCREEN, чтобы ТВ не выключался каждые 15 мин",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-MZ", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L32M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L43M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L50M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L55M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L65M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L75M", minApi = 33)
+            )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_HYPEROS_TV_VOICE,
+            description = "Xiaomi TV HyperOS (MiTV-MZTU0 / L32M..L75M, Android 13/14): использовать системный ACTION_RECOGNIZE_SPEECH для стабильной работы BT-микрофона пульта",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-MZ", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L32M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L43M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L50M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L55M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L65M", minApi = 33),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L75M", minApi = 33)
+            )
+        ),
+        DeviceQuirkRule(
             id = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST,
             description = "Xiaomi Mi Box 3 / Mi Box 4 (Android TV 8/9, once/oneday): явная регулировка STREAM_MUSIC в IPTV-плеере",
             matchers = listOf(
@@ -143,14 +171,6 @@ object DeviceQuirks {
         DeviceQuirkRule(
             id = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS,
             description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): перехват брендовых кнопок Netflix/Prime/PatchWall через окно, т.к. GlobalKeyReceiver перехватывает их до onKeyEvent",
-            matchers = listOf(
-                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
-                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
-            )
-        ),
-        DeviceQuirkRule(
-            id = QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP,
-            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): принудительное включение таймаута спящего режима при 15 минутах бездействия",
             matchers = listOf(
                 DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
                 DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
@@ -170,7 +190,8 @@ object DeviceQuirks {
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
-            forceShortIdleSleepTimeout = QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP in active
+            disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
+            preferIntentSpeechOnHyperOsTv = QUIRK_XIAOMI_HYPEROS_TV_VOICE in active
         )
     }
 

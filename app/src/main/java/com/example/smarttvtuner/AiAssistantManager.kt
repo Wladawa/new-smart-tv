@@ -244,7 +244,9 @@ class AiAssistantManager(
             .split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
         val savedGeminiKey = prefs.getString("gemini_key", "") ?: ""
-        val activeGeminiKey = savedGeminiKey.ifBlank { DEFAULT_GEMINI_API_KEY.trim() }
+        val activeGeminiKey = savedGeminiKey.trim().ifBlank { DEFAULT_GEMINI_API_KEY.trim() }
+            .substringAfter("DEFAULT_GEMINI_API_KEY=")
+            .trim()
 
         return listOf(
             ExternalAiProfile(
@@ -2182,7 +2184,10 @@ class AiAssistantManager(
 
         val models = listOf(
             "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-flash-latest",
             "gemini-3.5-flash",
+            "gemini-2.5-flash-lite",
             "gemini-2.5-flash",
             profile.model.trim()
         ).filter { it.isNotBlank() && it != "gemini-2.0-flash" && it != "gemini-3.8-flash" }.distinct()

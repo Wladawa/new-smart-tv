@@ -21,6 +21,7 @@ import com.example.smarttvtuner.ConnectivityStatus
 import com.example.smarttvtuner.DesktopPersonalizationConfig
 import com.example.smarttvtuner.DesktopPersonalizationPolicy
 import com.example.smarttvtuner.DesktopPersonalizationStore
+import com.example.smarttvtuner.DeviceQuirks
 import com.example.smarttvtuner.DiagnosticsReporter
 import com.example.smarttvtuner.IptvEpgManager
 import com.example.smarttvtuner.IptvManager
@@ -163,6 +164,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var pendingAppListRefreshAfterUninstall = false
     @Volatile
     private var pendingAppListRefreshAfterInstall = false
+    @Volatile
+    private var isLauncherForeground = true
 
     init {
         aiManager.onMediaLaunched = { pkg, query, tmdbUrl ->
@@ -317,6 +320,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadSleepTimeoutMin(): Int {
+        // На Xiaomi TV HyperOS (MiTV-MZTU0 и ТВ-панелях Android 13/14) автосон по умолчанию отключён,
+        // чтобы ТВ не выключался каждые 15 мин поверх встроенного управления питанием телевизора.
+        val disableAutoPowerOff = DeviceQuirks.resolve(appContext).disableAutoPowerOffOnTvPanel
+        if (!prefs.contains(KEY_SLEEP_TIMEOUT_MIN) && disableAutoPowerOff) {
+            return 0
+        }
         val defaultMin = TvPlatformDetector.detect(appContext).tuning.defaultSleepTimeoutMin
         val raw = prefs.getInt(KEY_SLEEP_TIMEOUT_MIN, defaultMin)
         return if (raw <= 0) 0 else raw.coerceAtLeast(MIN_SLEEP_TIMEOUT_MIN)
@@ -409,13 +418,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             val clockDurationMin = _uiState.value.sleepClockDurationMin
-            if (clockDurationMin > 0) {
+            val disableAutoPowerOff = DeviceQuirks.resolve(appContext).disableAutoPowerOffOnTvPanel
+            if (clockDurationMin > 0 && !disableAutoPowerOff) {
                 sleepClockOffJob = viewModelScope.launch {
                     delay(clockDurationMin * 60_000L)
-                    if (_uiState.value.isSleepMode) {
+                    if (_uiState.value.isSleepMode && isLauncherForeground) {
                         _uiState.update { it.copy(isSleepScreenBlackedOut = true) }
                         delay(1200L)
-                        if (_uiState.value.isSleepMode) {
+                        if (_uiState.value.isSleepMode && isLauncherForeground) {
                             // Нативная блокировка экрана через AccessibilityService (без ADB);
                             // резерв через ADB только на Android TV при включённой отладке.
                             if (!VoiceButtonService.performLockScreenAction()) {
@@ -980,7 +990,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         aiManager.openMovieInAggregator(movie, source)
     }
 
+    fun onLauncherPaused() {
+        isLauncherForeground = false
+        // КРИТИЧНО: когда открыто другое приложение (YouTube, LAMPA, ТВ-каналы, HDMI),
+        // таймер автосна New Smart обязан останавливаться, чтобы ТВ не выключался во время просмотра!
+        sleepTimerJob?.cancel()
+        sleepClockOffJob?.cancel()
+    }
+
     fun onLauncherResumed() {
+        isLauncherForeground = true
+        resetIdleSleepTimer()
         refreshDefaultLauncherState()
         refreshUsbDrives()
         refreshConnectivityStatus()
@@ -1751,12 +1771,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun resetIdleSleepTimer() {
         sleepTimerJob?.cancel()
+        if (!isLauncherForeground) return
         val timeoutMin = loadSleepTimeoutMin()
         if (timeoutMin <= 0) return
         sleepTimerJob = viewModelScope.launch {
             delay(timeoutMin * 60_000L)
             val state = _uiState.value
             if (
+                isLauncherForeground &&
                 !state.isSleepMode &&
                 state.activeOverlay !is ActiveOverlay.AiAssistant &&
                 state.activeOverlay !is ActiveOverlay.IptvPlayer

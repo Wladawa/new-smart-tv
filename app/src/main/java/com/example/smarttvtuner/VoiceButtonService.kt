@@ -251,12 +251,10 @@ class VoiceButtonService : AccessibilityService() {
     }
 
     private fun startActivitySafe(intent: Intent) {
-        val directOk = runCatching {
-            startActivity(intent)
-            true
-        }.getOrDefault(false)
-        if (!directOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // На Android 14+ (Xiaomi HyperOS MiTV-MZTU0) обычный startActivity() из фоновой службы
+            // молча блокируется BAL без исключения — используем PendingIntent с MODE_BACKGROUND_ACTIVITY_START_ALLOWED.
+            val piOk = runCatching {
                 val opts = ActivityOptions.makeBasic().apply {
                     pendingIntentBackgroundActivityStartMode =
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
@@ -268,8 +266,11 @@ class VoiceButtonService : AccessibilityService() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 pi.send(this, 0, null, null, null, null, opts.toBundle())
-            }
+                true
+            }.getOrDefault(false)
+            if (piOk) return
         }
+        runCatching { startActivity(intent) }
     }
 
     private fun launchNewSmartHome() {

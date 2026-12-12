@@ -106,13 +106,36 @@ class MainActivity : ComponentActivity() {
     private val voiceInputLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        VoiceButtonService.setDirectSpeechActive(false)
         if (result.resultCode == Activity.RESULT_OK) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val spoken = matches?.firstOrNull()?.trim()
             if (!spoken.isNullOrEmpty()) {
-                viewModel.handleUserAiQuery(spoken)
+                if (viewModel.uiState.value.activeOverlay is ActiveOverlay.ReportIssue) {
+                    viewModel.onBugReportVoiceResult(spoken)
+                } else {
+                    viewModel.handleUserAiQuery(spoken)
+                }
+                return@registerForActivityResult
             }
         }
+        viewModel.updateSpeechUi("🎙 Голосовой ввод завершён. Нажмите «ГОЛОС» ещё раз.", listening = false)
+    }
+
+    private fun launchIntentSpeechFallback(recognizerIntent: Intent): Boolean {
+        val intentWithPrompt = Intent(recognizerIntent).apply {
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите запрос для New Smart")
+        }
+        return runCatching {
+            VoiceButtonService.allowKatnissSpeechTemporarily(30_000L)
+            VoiceButtonService.setDirectSpeechActive(true)
+            viewModel.updateSpeechUi("🎙 Говорите в пульт...", listening = true)
+            voiceInputLauncher.launch(intentWithPrompt)
+            true
+        }.onFailure { err ->
+            VoiceButtonService.setDirectSpeechActive(false)
+            Log.w("NewSmartVoice", "ACTION_RECOGNIZE_SPEECH fallback failed", err)
+        }.getOrDefault(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -279,6 +302,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         VoiceButtonService.setMainActivityForeground(false, null, null)
         VoiceButtonService.setKeyCaptureListener(null)
+        viewModel.onLauncherPaused()
         super.onPause()
     }
 
@@ -448,7 +472,29 @@ class MainActivity : ComponentActivity() {
         val wasTtsSpeaking = viewModel.aiManager.isSpeakingNow()
         viewModel.aiManager.stopSpeaking()
 
+        val quirks = DeviceQuirks.resolve(this)
+        val baseRecognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        }
+
+        // Изолированный квирк для Xiaomi TV HyperOS (MiTV-MZTU0, Android 13/14):
+        // системный ACTION_RECOGNIZE_SPEECH напрямую активирует BLE-микрофон пульта без сбоев фонового SpeechRecognizer.
+        if (quirks.preferIntentSpeechOnHyperOsTv) {
+            stopDirectSpeech(updateTimestamp = true)
+            if (launchIntentSpeechFallback(baseRecognizerIntent)) {
+                return
+            }
+        }
+
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (launchIntentSpeechFallback(baseRecognizerIntent)) {
+                return
+            }
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
             Toast.makeText(this, "Разрешите доступ к микрофону и нажмите ГОЛОС ещё раз", Toast.LENGTH_LONG).show()
             return
@@ -459,7 +505,6 @@ class MainActivity : ComponentActivity() {
 
         // Даём Bluetooth-микрофону пульта, TTS и KatnissRecognitionService освободить аудиоканал.
         // Увеличенная пауза (380 мс) применяется изолированно через DeviceQuirks только для Xiaomi HyperOS (Android 13/14).
-        val quirks = DeviceQuirks.resolve(this)
         val katnissDelayMs = quirks.katnissReleaseDelayMs
         val now = SystemClock.elapsedRealtime()
         val sinceLastStop = if (lastSpeechStopElapsedMs > 0L) now - lastSpeechStopElapsedMs else Long.MAX_VALUE
@@ -527,6 +572,11 @@ class MainActivity : ComponentActivity() {
                                     startSystemVoiceRecognition(retryAttempt = speechRetryCount)
                                     return
                                 }
+                                if (isRetryableBusy || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                    if (launchIntentSpeechFallback(recognizerIntent)) {
+                                        return
+                                    }
+                                }
                                 if (error != SpeechRecognizer.ERROR_NO_MATCH &&
                                     error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                                 ) {
@@ -586,15 +636,14 @@ class MainActivity : ComponentActivity() {
                         throwable = e
                     )
                     stopDirectSpeech()
-                    viewModel.updateSpeechUi("⚠️ Не удалось запустить микрофон. Попробуйте ещё раз.", listening = false)
+                    if (!launchIntentSpeechFallback(recognizerIntent)) {
+                        viewModel.updateSpeechUi("⚠️ Не удалось запустить микрофон. Попробуйте ещё раз.", listening = false)
+                    }
                 }
                 return@launch
             }
 
-            try {
-                VoiceButtonService.allowKatnissSpeechTemporarily(18_000L)
-                voiceInputLauncher.launch(recognizerIntent)
-            } catch (_: Exception) {
+            if (!launchIntentSpeechFallback(recognizerIntent)) {
                 viewModel.updateSpeechUi("⚠️ Голосовой ввод недоступен", listening = false)
                 Toast.makeText(this@MainActivity, "Голосовой ввод недоступен", Toast.LENGTH_SHORT).show()
             }
