@@ -251,10 +251,13 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
           fi
+          CLEAN_GEMINI_KEY=$(printf '%s\n' "$DEFAULT_GEMINI_API_KEY" | tr -d '\r' | awk 'NF{line=$0} END{sub(/^DEFAULT_GEMINI_API_KEY=/, "", line); print line}')
+          CLEAN_DIAG_URL=$(printf '%s\n' "$DIAGNOSTICS_ENDPOINT_URL" | tr -d '\r' | awk 'NF{line=$0} END{sub(/^DIAGNOSTICS_ENDPOINT_URL=/, "", line); print line}')
+          CLEAN_DIAG_SECRET=$(printf '%s\n' "$DIAGNOSTICS_APP_SECRET" | tr -d '\r' | awk 'NF{line=$0} END{sub(/^DIAGNOSTICS_APP_SECRET=/, "", line); print line}')
           cat > local.properties << EOF
-          DEFAULT_GEMINI_API_KEY=$DEFAULT_GEMINI_API_KEY
-          DIAGNOSTICS_ENDPOINT_URL=$DIAGNOSTICS_ENDPOINT_URL
-          DIAGNOSTICS_APP_SECRET=$DIAGNOSTICS_APP_SECRET
+          DEFAULT_GEMINI_API_KEY=$CLEAN_GEMINI_KEY
+          DIAGNOSTICS_ENDPOINT_URL=$CLEAN_DIAG_URL
+          DIAGNOSTICS_APP_SECRET=$CLEAN_DIAG_SECRET
           EOF
           chmod +x gradlew
 

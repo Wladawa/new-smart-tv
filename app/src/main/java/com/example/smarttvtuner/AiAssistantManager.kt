@@ -1,4 +1,4 @@
-﻿package com.example.smarttvtuner
+package com.example.smarttvtuner
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -243,10 +243,23 @@ class AiAssistantManager(
         val customWords = (prefs.getString("custom_wake", "джарвис, клод, дипсик, внешний ии") ?: "джарвис, клод, дипсик, внешний ии")
             .split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
-        val savedGeminiKey = prefs.getString("gemini_key", "") ?: ""
-        val activeGeminiKey = savedGeminiKey.trim().ifBlank { DEFAULT_GEMINI_API_KEY.trim() }
-            .substringAfter("DEFAULT_GEMINI_API_KEY=")
-            .trim()
+        val cleanBuiltInKey = DEFAULT_GEMINI_API_KEY
+            .replace("\r", "")
+            .lines()
+            .lastOrNull { it.isNotBlank() }
+            ?.trim()
+            ?.substringAfter("DEFAULT_GEMINI_API_KEY=")
+            ?.trim()
+            .orEmpty()
+        val savedGeminiKey = (prefs.getString("gemini_key", "") ?: "")
+            .replace("\r", "")
+            .lines()
+            .lastOrNull { it.isNotBlank() }
+            ?.trim()
+            ?.substringAfter("DEFAULT_GEMINI_API_KEY=")
+            ?.trim()
+            .orEmpty()
+        val activeGeminiKey = savedGeminiKey.ifBlank { cleanBuiltInKey }
 
         return listOf(
             ExternalAiProfile(
@@ -2220,60 +2233,85 @@ class AiAssistantManager(
             })
         }.toString().toByteArray(Charsets.UTF_8)
 
-        var lastDiag = ""
-        for (model in models) {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("https://" + GEMINI_HOST + "/v1beta/models/$model:generateContent?key=${profile.apiKey}")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("Connection", "close")
-                    useCaches = false
-                    doOutput = true
-                    connectTimeout = 15000
-                    readTimeout = 20000
-                }
-                conn.outputStream.use { it.write(bodyBytes) }
+        val cleanDefaultKey = DEFAULT_GEMINI_API_KEY
+            .replace("\r", "")
+            .lines()
+            .lastOrNull { it.isNotBlank() }
+            ?.trim()
+            ?.substringAfter("DEFAULT_GEMINI_API_KEY=")
+            ?.trim()
+            .orEmpty()
+        val primaryKey = profile.apiKey.trim().substringAfter("DEFAULT_GEMINI_API_KEY=").trim()
+        val candidateKeys = buildList {
+            if (primaryKey.isNotBlank()) add(primaryKey)
+            if (cleanDefaultKey.isNotBlank() && cleanDefaultKey != primaryKey) add(cleanDefaultKey)
+        }
 
-                val code = conn.responseCode
-                if (code == 200) {
-                    val resp = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                    val partsArr = resp.getJSONArray("candidates")
-                        .getJSONObject(0)
-                        .getJSONObject("content")
-                        .getJSONArray("parts")
-                    val sb = StringBuilder()
-                    for (i in 0 until partsArr.length()) {
-                        val partObj = partsArr.getJSONObject(i)
-                        if (!partObj.optBoolean("thought", false)) {
-                            sb.append(partObj.optString("text", ""))
+        var lastDiag = ""
+        for ((keyIndex, currentKey) in candidateKeys.withIndex()) {
+            var keyInvalidated = false
+            for (model in models) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("https://" + GEMINI_HOST + "/v1beta/models/$model:generateContent?key=$currentKey")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("Connection", "close")
+                        useCaches = false
+                        doOutput = true
+                        connectTimeout = 15000
+                        readTimeout = 20000
+                    }
+                    conn.outputStream.use { it.write(bodyBytes) }
+
+                    val code = conn.responseCode
+                    if (code == 200) {
+                        val resp = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        val partsArr = resp.getJSONArray("candidates")
+                            .getJSONObject(0)
+                            .getJSONObject("content")
+                            .getJSONArray("parts")
+                        val sb = StringBuilder()
+                        for (i in 0 until partsArr.length()) {
+                            val partObj = partsArr.getJSONObject(i)
+                            if (!partObj.optBoolean("thought", false)) {
+                                sb.append(partObj.optString("text", ""))
+                            }
+                        }
+                        // Если сработал резервный встроенный ключ — сбрасываем устаревший битый пользовательский ключ
+                        if (keyIndex > 0) {
+                            prefs.edit().remove("gemini_key").apply()
+                        }
+                        val text = sb.toString().trim()
+                        return@withContext Triple("Google Gemini", text, false)
+                    } else {
+                        val errBody = try {
+                            conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        val msg = try {
+                            JSONObject(errBody).getJSONObject("error").getString("message")
+                        } catch (_: Exception) {
+                            "HTTP $code"
+                        }
+                        lastDiag = msg
+                        if (code == 400 || code == 403) {
+                            keyInvalidated = true
+                            break
                         }
                     }
-                    val text = sb.toString().trim()
-                    return@withContext Triple("Google Gemini", text, false)
-                } else {
-                    val errBody = try {
-                        conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                } catch (e: Exception) {
+                    lastDiag = "${e.javaClass.simpleName}: ${e.message}"
+                } finally {
+                    try {
+                        conn?.disconnect()
                     } catch (_: Exception) {
-                        ""
                     }
-                    val msg = try {
-                        JSONObject(errBody).getJSONObject("error").getString("message")
-                    } catch (_: Exception) {
-                        "HTTP $code"
-                    }
-                    lastDiag = msg
-                    if (code == 400 || code == 403) break
-                }
-            } catch (e: Exception) {
-                lastDiag = "${e.javaClass.simpleName}: ${e.message}"
-            } finally {
-                try {
-                    conn?.disconnect()
-                } catch (_: Exception) {
                 }
             }
+            if (!keyInvalidated) break
         }
         return@withContext Triple("Google Gemini", "Ошибка связи с Gemini ($lastDiag)", true)
     }

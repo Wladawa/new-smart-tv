@@ -191,7 +191,7 @@ object DeviceQuirks {
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
             disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
-            preferIntentSpeechOnHyperOsTv = QUIRK_XIAOMI_HYPEROS_TV_VOICE in active
+            preferIntentSpeechOnHyperOsTv = false
         )
     }
 

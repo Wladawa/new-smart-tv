@@ -108,7 +108,7 @@ class DeviceQuirksTest {
     fun hyperOsTvPanelPowerAndVoiceQuirks_activateOnlyOnXiaomiHyperOsAndroid13Plus() {
         val mztu0 = DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14)
         assertTrue(mztu0.disableAutoPowerOffOnTvPanel)
-        assertTrue(mztu0.preferIntentSpeechOnHyperOsTv)
+        assertFalse(mztu0.preferIntentSpeechOnHyperOsTv)
 
         for (other in listOf(XIAOMI_TV_STICK_4K, XIAOMI_MI_BOX_3, XIAOMI_MI_BOX_4, XIAOMI_MI_BOX_S_2ND, GENERIC_HEALTHY_SONY)) {
             val profile = DeviceQuirks.resolve(other)

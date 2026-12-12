@@ -18,23 +18,30 @@ val localProps = Properties().apply {
         localPropsFile.inputStream().use { load(it) }
     }
 }
-val defaultGeminiApiKey = (
-    localProps.getProperty("DEFAULT_GEMINI_API_KEY")
-        ?: System.getenv("DEFAULT_GEMINI_API_KEY")
-        ?: ""
-    ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+fun cleanSecretProp(raw: String?, propName: String): String {
+    val line = (raw ?: "").replace("\r", "").lines().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+    val stripped = if (line.startsWith("$propName=", ignoreCase = true)) {
+        line.substringAfter("=").trim()
+    } else {
+        line
+    }
+    return stripped.replace("\\", "\\\\").replace("\"", "\\\"")
+}
 
-val diagnosticsEndpointUrl = (
-    localProps.getProperty("DIAGNOSTICS_ENDPOINT_URL")
-        ?: System.getenv("DIAGNOSTICS_ENDPOINT_URL")
-        ?: ""
-    ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+val defaultGeminiApiKey = cleanSecretProp(
+    localProps.getProperty("DEFAULT_GEMINI_API_KEY") ?: System.getenv("DEFAULT_GEMINI_API_KEY"),
+    "DEFAULT_GEMINI_API_KEY"
+)
 
-val diagnosticsAppSecret = (
-    localProps.getProperty("DIAGNOSTICS_APP_SECRET")
-        ?: System.getenv("DIAGNOSTICS_APP_SECRET")
-        ?: ""
-    ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+val diagnosticsEndpointUrl = cleanSecretProp(
+    localProps.getProperty("DIAGNOSTICS_ENDPOINT_URL") ?: System.getenv("DIAGNOSTICS_ENDPOINT_URL"),
+    "DIAGNOSTICS_ENDPOINT_URL"
+)
+
+val diagnosticsAppSecret = cleanSecretProp(
+    localProps.getProperty("DIAGNOSTICS_APP_SECRET") ?: System.getenv("DIAGNOSTICS_APP_SECRET"),
+    "DIAGNOSTICS_APP_SECRET"
+)
 
 android {
     namespace = "com.example.smarttvtuner"
@@ -44,8 +51,8 @@ android {
         applicationId = "com.example.smarttvtuner"
         minSdk = 23
         targetSdk = 34
-        versionCode = 18
-        versionName = "1.8.3"
+        versionCode = 19
+        versionName = "1.8.4"
 
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"$defaultGeminiApiKey\"")
         buildConfigField("String", "DIAGNOSTICS_ENDPOINT_URL", "\"$diagnosticsEndpointUrl\"")
