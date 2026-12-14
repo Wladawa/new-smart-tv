@@ -16,6 +16,7 @@
    Иначе откатывает изменения и выдаёт outcome=needs_human с полным разбором для разработчика.
 """
 
+import copy
 import json
 import os
 import re
@@ -37,21 +38,26 @@ FORBIDDEN_EXACT = {
     "app/build.gradle.kts",
 }
 GEMINI_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-3.5-flash",
-    "gemini-flash-latest",
     "gemini-3.5-flash-lite",
     "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-flash-latest",
 ]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
-MAX_FILES_PER_FEATURE = 6
+MAX_FILES_PER_FEATURE = 8
 MAX_CHANGED_LINES_FEATURE = 450
-MAX_CHARS_PER_FILE = 30_000
-MAX_TOTAL_CONTEXT_CHARS = 115_000
+MAX_CHARS_PER_FILE = 24_000
+MAX_TOTAL_CONTEXT_CHARS = 135_000
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
+CORE_UI_WIRING_FILES = (
+    "app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt",
+    "app/src/main/java/com/example/smarttvtuner/ui/LauncherScreen.kt",
+    "app/src/main/java/com/example/smarttvtuner/MainActivity.kt",
+)
 HARDWARE_SENSITIVE_FILES = {
     "app/src/main/java/com/example/smarttvtuner/MainActivity.kt",
     "app/src/main/java/com/example/smarttvtuner/VoiceButtonService.kt",
@@ -462,7 +468,12 @@ def apply_edits(
     max_changed_lines: int = MAX_CHANGED_LINES,
 ) -> tuple[bool, str, list[str]]:
     if not edits:
-        return False, "AI не предложил ни одной правки", []
+        return (
+            False,
+            "AI вернул пустой массив edits[] при can_autofix=true — обязательно верни конкретные "
+            "search/replace правки для выбранных файлов",
+            [],
+        )
 
     touched: list[str] = []
     for ed in edits:
@@ -594,6 +605,8 @@ def main():
         f"Целевое устройство из отчёта: {device_desc}\n"
         f"Заголовок: {issue_title}\n\n{issue_body[:8000]}\n\n"
         f"Список Kotlin-файлов проекта:\n" + "\n".join(all_kt) + "\n\n"
+        "Подсказка архитектуры: ActiveOverlay и LauncherUiState находятся в model/LauncherModels.kt; "
+        "при добавлении нового ActiveOverlay обязательно нужны правки в ui/LauncherScreen.kt и MainActivity.kt (readableOverlayName).\n"
         'Верни JSON по схеме: {"files": ["app/src/...kt"], "search_keywords": ["Weather", "onOpenWeatherCity", ...], "initial_hypothesis_ru": "краткая гипотеза"}'
         f" (максимум {max_select_files} целевых файлов и 4–10 Kotlin-идентификаторов/ключевых слов для точного поиска фрагментов в больших файлах)."
     )
@@ -604,6 +617,15 @@ def main():
         for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
             if (ROOT / extra_path).exists() and extra_path not in chosen:
                 chosen.append(extra_path)
+    if agent_mode == "feature_implement" or any(
+        ("/ui/" in f or f.endswith("LauncherViewModel.kt")) for f in chosen
+    ):
+        for extra_ui in CORE_UI_WIRING_FILES:
+            if (ROOT / extra_ui).exists() and extra_ui not in chosen and len(chosen) < MAX_FILES_PER_FEATURE:
+                chosen.append(extra_ui)
+        for ui_kw in ("ActiveOverlay", "readableOverlayName"):
+            if ui_kw not in search_keywords:
+                search_keywords.append(ui_kw)
 
     if not chosen:
         md = (
@@ -667,6 +689,7 @@ def main():
         return
 
     # ==================== РЕЖИМ 2: УТВЕРЖДЁННАЯ РЕАЛИЗАЦИЯ ФИЧИ (СОРАЗРАБОТКА) ====================
+    allowed_paths_block = "\n".join(f"- {p}" for p in chosen)
     if agent_mode == "feature_implement":
         owner_note_block = (
             f"\nДополнительные указания владельца при утверждении:\n{owner_comment}\n"
@@ -675,6 +698,7 @@ def main():
         patch_prompt = (
             f"УТВЕРЖДЁННОЕ ВЛАДЕЛЬЦЕМ ПОЖЕЛАНИЕ (Issue #{issue_num}): {issue_title}\n"
             f"Устройство автора: {device_desc}\n{owner_note_block}\n{issue_body[:8000]}\n\n"
+            f"РАЗРЕШЁННЫЕ ФАЙЛЫ ДЛЯ РЕДАКТИРОВАНИЯ (используй ТОЛЬКО пути из этого списка, не выдумывай новые!):\n{allowed_paths_block}\n\n"
             f"Исходный код релевантных файлов:\n{context_code}\n\n"
             "Задача: владелец репозитория УТВЕРДИЛ это пожелание. Реализуй его чисто, идиоматично на Kotlin/Compose TV:\n"
             "1) Строго соблюдай D-Pad-first управление (никаких touch-only элементов, видимый фокус, безопасный BACK).\n"
@@ -682,14 +706,17 @@ def main():
             "3) НЕ меняй защищённые файлы (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
             "4) Если пожелание касается специфики одного устройства — изолируй через DeviceQuirks.kt + DeviceQuirksTest.kt.\n"
             "5) По возможности добавь JVM unit-тест в app/src/test/ для новой логики.\n"
-            "6) В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше (с точным отступом).\n"
-            "Допустимо изменить до 6 файлов и до 450 строк. Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
+            "6) В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше (с точным отступом). "
+            "Если ставишь can_autofix=true, массив edits[] ОБЯЗАТЕЛЬНО должен содержать правки!\n"
+            f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
+            "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
         )
     else:
         patch_prompt = (
             f"Issue #{issue_num}: {issue_title}\n"
             f"Целевое устройство из отчёта: {device_desc}\n\n{issue_body[:8000]}\n\n"
+            f"РАЗРЕШЁННЫЕ ФАЙЛЫ ДЛЯ РЕДАКТИРОВАНИЯ (используй ТОЛЬКО пути из этого списка, не выдумывай новые!):\n{allowed_paths_block}\n\n"
             f"Исходный код релевантных файлов:\n{context_code}\n\n"
             "Задача: определи корневую причину. Обрабатывай 3 типа реальных сбоев:\n"
             "1) `crash` / `non-fatal` — падение или ошибка исключения в коде.\n"
@@ -712,6 +739,9 @@ def main():
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
         )
 
+    patch_schema = copy.deepcopy(SCHEMA_PATCH)
+    patch_schema["properties"]["edits"]["items"]["properties"]["path"]["enum"] = chosen
+
     last_error_log = ""
     last_diff_text = ""
     plan = {}
@@ -724,7 +754,7 @@ def main():
                 f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}\n"
                 f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
             )
-        plan = call_gemini_json(prompt_now, system_prompt, api_key, schema=SCHEMA_PATCH, timeout_sec=75)
+        plan = call_gemini_json(prompt_now, system_prompt, api_key, schema=patch_schema, timeout_sec=75)
         can_fix = bool(plan.get("can_autofix", False))
         confidence = str(plan.get("confidence", "low")).lower()
         root_cause = str(plan.get("root_cause_ru", "Не указана"))
