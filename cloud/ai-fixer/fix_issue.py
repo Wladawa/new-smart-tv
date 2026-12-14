@@ -68,6 +68,7 @@ DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuir
 CORE_UI_WIRING_FILES = (
     "app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt",
     "app/src/main/java/com/example/smarttvtuner/ui/LauncherScreen.kt",
+    "app/src/main/java/com/example/smarttvtuner/ui/components/GlassOverlays.kt",
     "app/src/main/java/com/example/smarttvtuner/MainActivity.kt",
 )
 HARDWARE_SENSITIVE_FILES = {
@@ -399,14 +400,25 @@ def call_gemini_json(
                     log(f"[AI] Warning: {last_err} (preview={text[:200]!r})")
                     break
             except urllib.error.HTTPError as e:
-                err_body = e.read().decode("utf-8", errors="ignore")[:300]
-                last_err = f"{model} HTTP {e.code}: {err_body}"
+                err_body = e.read().decode("utf-8", errors="ignore")[:800]
+                last_err = f"{model} HTTP {e.code}: {err_body[:350]}"
                 log(f"[AI] Warning: {last_err}")
                 if e.code == 400 and "thinkingConfig" in cfg_now and retry == 0:
                     cfg_now = dict(cfg_now)
                     cfg_now.pop("thinkingConfig", None)
                     continue
-                if e.code in (404, 429):
+                if e.code == 429:
+                    if "limit: 0" in err_body.lower() or retry >= 1 or model != "gemini-3.5-flash":
+                        _broken_models.add(model)
+                        if _last_good_model == model:
+                            _last_good_model = None
+                        break
+                    m_wait = re.search(r"(?:retry in|retryDelay[\"']?\s*[:=]\s*[\"']?)(\d+)", err_body, re.IGNORECASE)
+                    wait_s = max(15, min(35, int(m_wait.group(1)) + 2)) if m_wait else 25
+                    log(f"[AI] Rate-limit (429) on {model} — waiting {wait_s}s before retry...")
+                    time.sleep(wait_s)
+                    continue
+                if e.code == 404:
                     _broken_models.add(model)
                     if _last_good_model == model:
                         _last_good_model = None
@@ -561,8 +573,14 @@ def revert_git_changes():
 
 
 def _log_gradle_failure(stage: str, tail: str):
-    err_lines = [ln for ln in tail.splitlines() if re.search(r"(^e:\s|FAILURE:|FAILED|Exception|Unresolved|Overload|Conflicting)", ln)]
-    snippet = err_lines[-25:] if err_lines else tail.splitlines()[-25:]
+    err_lines = [
+        ln for ln in tail.splitlines()
+        if re.search(r"(^e:\s|FAILED|AssertionError|ComparisonFailure|Expected:|Actual:|Unresolved|Overload|Conflicting|What went wrong|> Task .* FAILED|Caused by:)", ln)
+    ]
+    if len(err_lines) >= 6:
+        snippet = err_lines[-30:]
+    else:
+        snippet = tail.splitlines()[-30:]
     log(f"[AI] {stage} error tail:\n" + "\n".join(snippet))
 
 
@@ -648,7 +666,7 @@ def main():
         f"Заголовок: {issue_title}\n\n{issue_body[:8000]}\n\n"
         f"Список Kotlin-файлов проекта:\n" + "\n".join(all_kt) + "\n\n"
         "Подсказка архитектуры: ActiveOverlay и LauncherUiState находятся в model/LauncherModels.kt; "
-        "при добавлении нового ActiveOverlay обязательно нужны правки в ui/LauncherScreen.kt и MainActivity.kt (readableOverlayName).\n"
+        "при добавлении нового ActiveOverlay обязательно нужны правки в ui/LauncherScreen.kt, ui/components/GlassOverlays.kt и MainActivity.kt (readableOverlayName).\n"
         'Верни JSON по схеме: {"files": ["app/src/...kt"], "search_keywords": ["Weather", "onOpenWeatherCity", ...], "initial_hypothesis_ru": "краткая гипотеза"}'
         f" (максимум {max_select_files} целевых файлов и 4–10 Kotlin-идентификаторов/ключевых слов для точного поиска фрагментов в больших файлах)."
     )
@@ -680,9 +698,15 @@ def main():
         for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
             if (ROOT / extra_path).exists() and extra_path not in chosen:
                 chosen.append(extra_path)
-    if agent_mode == "feature_implement" or any(
-        ("/ui/" in f or f.endswith("LauncherViewModel.kt")) for f in chosen
-    ):
+    needs_overlay_wiring = (
+        agent_mode == "feature_implement"
+        or any(k.lower() == "activeoverlay" for k in search_keywords)
+        or any(
+            f.endswith(("LauncherModels.kt", "LauncherScreen.kt", "MainActivity.kt"))
+            for f in chosen
+        )
+    )
+    if needs_overlay_wiring:
         for extra_ui in CORE_UI_WIRING_FILES:
             if (ROOT / extra_ui).exists() and extra_ui not in chosen and len(chosen) < MAX_FILES_PER_FEATURE:
                 chosen.append(extra_ui)
@@ -781,6 +805,9 @@ def main():
             "Если ставишь can_autofix=true, массив edits[] ОБЯЗАТЕЛЬНО должен содержать правки!\n"
             "7) Владелец уже утвердил эту функцию — не отклоняй её с `can_autofix=false` из-за необходимости добавить "
             "новый Composable-оверлей, модель данных или сетевой запрос; смело реализуй её в выбранных файлах в стиле существующих оверлеев проекта.\n"
+            "8) В Compose-файлах проверяй необходимые импорты (`getValue`, `setValue`, `Box`, `remember`, `mutableStateOf`); "
+            "в `LauncherScreen.kt` нет поля `viewModel` — используй `state` и колбэки из параметров; при добавлении нового `ActiveOverlay` "
+            "обновляй исчерпывающие `when` в `MainActivity.kt`, `LauncherScreen.kt` и `GlassOverlays.kt`.\n"
             f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
             "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
