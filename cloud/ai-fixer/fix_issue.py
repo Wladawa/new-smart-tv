@@ -531,6 +531,139 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
     return "".join(parts)
 
 
+def extract_kotlin_api_outline(src_text: str, max_chars: int = 1600) -> str:
+    """Извлекает компактный публичный контракт Kotlin-файла (типы, поля data class, enum, public/internal fun) без тел функций."""
+    lines = src_text.replace("\r\n", "\n").splitlines()
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        raw = lines[i]
+        s = raw.strip()
+        if not s or s.startswith(("import ", "//", "/*", "*")):
+            i += 1
+            continue
+        if s.startswith("package "):
+            out.append(s)
+            i += 1
+            continue
+        if re.match(r"^(?:public\s+|internal\s+)?enum\s+class\s+[A-Z]", s):
+            depth = s.count("{") - s.count("}")
+            out.append(raw)
+            i += 1
+            while i < n and depth > 0:
+                cur = lines[i]
+                depth += cur.count("{") - cur.count("}")
+                if cur.strip():
+                    out.append(cur)
+                i += 1
+            continue
+        if re.match(r"^(?:public\s+|internal\s+)?data\s+class\s+[A-Z]", s):
+            pdepth = s.count("(") - s.count(")")
+            out.append(raw)
+            i += 1
+            while i < n and pdepth > 0:
+                cur = lines[i]
+                pdepth += cur.count("(") - cur.count(")")
+                if cur.strip():
+                    out.append(cur)
+                i += 1
+            continue
+        if re.match(r"^(?:public\s+|internal\s+)?sealed\s+(?:interface|class)\s+[A-Z]", s):
+            out.append(raw)
+            i += 1
+            while i < n and (not lines[i].strip() or lines[i].startswith((" ", "\t")) or lines[i].strip() == "}"):
+                cur = lines[i].strip()
+                if cur and (cur.startswith(("data ", "object ", "class ", "}")) or cur == "{"):
+                    out.append(lines[i])
+                if cur == "}" and not lines[i].startswith((" ", "\t")):
+                    i += 1
+                    break
+                i += 1
+            continue
+        if not s.startswith("private ") and re.match(
+            r"^(?:(?:internal|public|open|abstract|suspend|inline)\s+)*(?:object|class|interface|const\s+val|fun)\s+",
+            s,
+        ):
+            sig = s.split("{", 1)[0].rstrip() if "fun " in s and "{" in s else s
+            out.append(sig[:160])
+        i += 1
+
+    res = "\n".join(out)
+    return res[:max_chars] if len(res) > max_chars else res
+
+
+def build_project_api_reference(chosen: list[str], context_code: str, max_total: int = 5500) -> str:
+    """Формирует read-only справочник API соседних классов, чьи типы упоминаются в context_code."""
+    chosen_set = set(chosen)
+    candidates: list[tuple[int, str, str]] = []
+    for f in _find_main_kt_files():
+        rel = f.relative_to(ROOT).as_posix()
+        if rel in chosen_set:
+            continue
+        src = f.read_text(encoding="utf-8", errors="ignore")
+        types = re.findall(
+            r"^\s*(?:enum\s+class|data\s+class|sealed\s+(?:interface|class)|object|class)\s+([A-Z][A-Za-z0-9_]*)\b",
+            src,
+            re.MULTILINE,
+        )
+        matched = [t for t in set(types) if len(t) >= 4 and re.search(rf"\b{re.escape(t)}\b", context_code)]
+        if matched:
+            candidates.append((len(matched), rel, src))
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+    blocks: list[str] = []
+    used = 0
+    for _, rel, src in candidates:
+        outline = extract_kotlin_api_outline(src, max_chars=1500)
+        if not outline:
+            continue
+        block = f"// READ-ONLY API: {rel}\n{outline}"
+        if used + len(block) + 2 > max_total:
+            if max_total - used > 350:
+                blocks.append(block[: max_total - used])
+            break
+        blocks.append(block)
+        used += len(block) + 2
+    return "\n\n".join(blocks)
+
+
+def extract_unresolved_symbol_signatures(error_tail: str, max_total: int = 3500) -> str:
+    """По ошибкам Unresolved reference находит реальные сигнатуры классов и методов в проекте."""
+    syms: list[str] = []
+    for m in re.finditer(r"on receiver of type '([A-Za-z0-9_]+)'", error_tail):
+        if m.group(1) not in syms:
+            syms.append(m.group(1))
+    for m in re.finditer(r"Unresolved reference[:\s]+'?(?:[A-Za-z0-9_.]+\.)?([A-Za-z0-9_]+)'?", error_tail):
+        if m.group(1) not in syms:
+            syms.append(m.group(1))
+    if not syms:
+        return ""
+    blocks: list[str] = []
+    seen_files: set[str] = set()
+    used = 0
+    main_files = _find_main_kt_files()
+    for sym in syms:
+        if len(sym) < 4:
+            continue
+        pat = re.compile(rf"\b(?:class|interface|object|fun|val)\s+{re.escape(sym)}\b")
+        for f in main_files:
+            rel = f.relative_to(ROOT).as_posix()
+            if rel in seen_files:
+                continue
+            src = f.read_text(encoding="utf-8", errors="ignore")
+            if pat.search(src):
+                seen_files.add(rel)
+                outline = extract_kotlin_api_outline(src, max_chars=1500)
+                if outline:
+                    block = f"// READ-ONLY API ({sym} in {rel}):\n{outline}"
+                    if used + len(block) + 2 > max_total:
+                        return "\n\n".join(blocks)
+                    blocks.append(block)
+                    used += len(block) + 2
+                break
+    return "\n\n".join(blocks)
+
+
 def call_gemini_json(
     prompt: str,
     system_instruction: str,
@@ -953,7 +1086,15 @@ def main():
         total_ctx_chars += len(txt)
         files_blob.append(f"=== FILE: {rel} ===\n{txt}")
     context_code = "\n\n".join(files_blob)
-    log(f"[AI] Context files ({len(files_blob)}/{len(chosen)}): {', '.join(chosen)} ({total_ctx_chars} chars, kws={search_keywords[:8]})")
+    api_ref = build_project_api_reference(chosen, context_code, max_total=5500)
+    api_ref_block = (
+        f"\n\n=== СПРАВОЧНИК API СОСЕДНИХ КЛАССОВ (ТОЛЬКО ДЛЯ ЧТЕНИЯ, НЕ РЕДАКТИРОВАТЬ!) ===\n{api_ref}"
+        if api_ref else ""
+    )
+    log(
+        f"[AI] Context files ({len(files_blob)}/{len(chosen)}): {', '.join(chosen)} "
+        f"({total_ctx_chars} chars + {len(api_ref)} API ref chars, kws={search_keywords[:8]})"
+    )
 
     # ==================== РЕЖИМ 1: ПРЕДЛОЖЕНИЕ (ТЗ) НА УТВЕРЖДЕНИЕ ВЛАДЕЛЬЦУ ====================
     if agent_mode == "feature_proposal":
@@ -1011,7 +1152,7 @@ def main():
             f"УТВЕРЖДЁННОЕ ВЛАДЕЛЬЦЕМ ПОЖЕЛАНИЕ (Issue #{issue_num}): {issue_title}\n"
             f"Устройство автора: {device_desc}\n{owner_note_block}\n{issue_body[:8000]}\n\n"
             f"РАЗРЕШЁННЫЕ ФАЙЛЫ ДЛЯ РЕДАКТИРОВАНИЯ (используй ТОЛЬКО пути из этого списка, не выдумывай новые!):\n{allowed_paths_block}\n\n"
-            f"Исходный код релевантных файлов:\n{context_code}\n\n"
+            f"Исходный код релевантных файлов:\n{context_code}{api_ref_block}\n\n"
             "Задача: владелец репозитория УТВЕРДИЛ это пожелание. Реализуй его чисто, идиоматично на Kotlin/Compose TV:\n"
             "1) Строго соблюдай D-Pad-first управление (никаких touch-only элементов, видимый фокус, безопасный BACK).\n"
             "2) Соблюдай ограничения 2 ГБ ОЗУ (без тяжёлых blur/60 FPS анимаций в покое) и все запреты AGENTS.md.\n"
@@ -1035,7 +1176,7 @@ def main():
             f"Issue #{issue_num}: {issue_title}\n"
             f"Целевое устройство из отчёта: {device_desc}\n\n{issue_body[:8000]}\n\n"
             f"РАЗРЕШЁННЫЕ ФАЙЛЫ ДЛЯ РЕДАКТИРОВАНИЯ (используй ТОЛЬКО пути из этого списка, не выдумывай новые!):\n{allowed_paths_block}\n\n"
-            f"Исходный код релевантных файлов:\n{context_code}\n\n"
+            f"Исходный код релевантных файлов:\n{context_code}{api_ref_block}\n\n"
             "Задача: определи корневую причину. Обрабатывай 3 типа реальных сбоев:\n"
             "1) `crash` / `non-fatal` — падение или ошибка исключения в коде.\n"
             "2) `behavioral_anomaly` (severity: anomaly) — автоматическая фиксация логического несоответствия "
@@ -1069,8 +1210,13 @@ def main():
         prompt_now = patch_prompt
         if attempt >= 2 and last_error_log:
             diff_hint = f"\n\nПредыдущий diff, который НЕ прошёл проверку:\n```diff\n{last_diff_text[:6000]}\n```" if last_diff_text else ""
+            sig_hint = extract_unresolved_symbol_signatures(last_error_log, max_total=3500)
+            sig_block = (
+                f"\n\n=== РЕАЛЬНЫЕ СИГНАТУРЫ ИЗ КОДОВОЙ БАЗЫ (ИСПОЛЬЗУЙ ТОЛЬКО ИХ!) ===\n{sig_hint}"
+                if sig_hint else ""
+            )
             prompt_now += (
-                f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}\n"
+                f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}{sig_block}\n"
                 f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
             )
         plan = call_gemini_json(
