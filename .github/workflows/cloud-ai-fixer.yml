@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       bypass_cooldown:
-        description: "Игнорировать 2-часовой cooldown между авторелизами"
+        description: "Игнорировать 30-минутный cooldown между авторелизами"
         required: false
         default: true
         type: boolean
@@ -254,7 +254,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue.outputs.number }}
         run: |
-          gh issue comment "$ISSUE_NUM" --body "⏳ С последнего OTA-релиза прошло меньше 2 часов. Автовыпуск отложен (защита от цикла релизов). Можно запустить немедленно комментарием \`/approve\` или через **Actions → Cloud AI Fixer** с номером #$ISSUE_NUM."
+          gh issue comment "$ISSUE_NUM" --body "⏳ С последнего OTA-релиза прошло меньше 30 минут. Автовыпуск отложен (защита от цикла релизов). Можно запустить немедленно комментарием \`/approve\` или через **Actions → Cloud AI Fixer** с номером #$ISSUE_NUM."
           gh issue edit "$ISSUE_NUM" --add-label "ai-cooldown" || true
           exit 0
 
@@ -392,6 +392,7 @@ jobs:
 
           ### Проверки перед публикацией
           - \`DeviceQuirks isolation\` ✅
+          - \`Substance & wiring\` ✅
           - \`testDebugUnitTest\` ✅
           - \`lintVitalRelease\` ✅
           - \`assembleRelease\` (R8 + подпись \`Wladawa\`) ✅

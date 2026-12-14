@@ -249,6 +249,168 @@ def validate_device_isolation(plan: dict, edits: list[dict], touched: list[str],
     return False, f"Некорректное значение fix_scope: '{fix_scope}' (допустимо только 'device_specific' или 'universal')."
 
 
+def _parse_diff_added_lines(diff_text: str) -> dict[str, list[str]]:
+    by_file: dict[str, list[str]] = {}
+    cur_file = ""
+    for ln in diff_text.splitlines():
+        if ln.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.+?) b/(.+)", ln)
+            if m:
+                cur_file = m.group(2).strip()
+                by_file.setdefault(cur_file, [])
+        elif ln.startswith("+++ "):
+            p = ln[4:].strip()
+            if p.startswith("b/"):
+                p = p[2:]
+            if p and p != "/dev/null":
+                cur_file = p
+                by_file.setdefault(cur_file, [])
+        elif ln.startswith("+") and not ln.startswith("+++") and cur_file:
+            by_file[cur_file].append(ln[1:])
+    return by_file
+
+
+def _find_main_kt_files() -> list[Path]:
+    base = ROOT / "app/src/main/java/com/example/smarttvtuner"
+    return sorted(base.rglob("*.kt")) if base.exists() else []
+
+
+def validate_patch_substance(agent_mode: str, edits: list[dict], touched: list[str], diff_text: str) -> tuple[bool, str]:
+    """
+    Анти-плацебо и wiring-валидатор:
+    A) Новые подтипы ActiveOverlay должны быть подключены вне LauncherModels.kt (>= 2 файла).
+    B) Новые @Composable и production-функции в app/src/main/java/ должны реально вызываться.
+    C) В bug_fix с правкой DeviceQuirks.kt runtime-caller не может быть формальной 1-строчной заглушкой.
+    """
+    added_by_file = _parse_diff_added_lines(diff_text)
+    main_files = _find_main_kt_files()
+    main_texts = {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8") for f in main_files}
+
+    # Проверка A: новые ActiveOverlay должны быть подключены к открытию и отрисовке
+    for rel, added_lines in added_by_file.items():
+        if not rel.startswith("app/src/main/java/"):
+            continue
+        for ln in added_lines:
+            s = ln.strip()
+            if s.startswith(("//", "/*", "*")):
+                continue
+            m_ov = re.match(r"^(?:data\s+class|data\s+object|object|class)\s+([A-Z][A-Za-z0-9_]*)\b[^:\n]*:\s*ActiveOverlay\b", s)
+            if m_ov:
+                ov_name = m_ov.group(1)
+                ov_pat = re.compile(rf"\b{re.escape(ov_name)}\b")
+                ref_files = [
+                    p for p, txt in main_texts.items()
+                    if not p.endswith("LauncherModels.kt") and ov_pat.search(txt)
+                ]
+                if len(ref_files) < 2:
+                    return (
+                        False,
+                        f"Неподключённый ActiveOverlay.{ov_name}: найден только в {ref_files or ['LauncherModels.kt']}. "
+                        f"Обязательно подключи ActiveOverlay.{ov_name} к открытию (LauncherViewModel.kt / TopBar), "
+                        "отрисовке (LauncherScreen.kt / GlassOverlays.kt) и readableOverlayName (MainActivity.kt)."
+                    )
+
+    # Проверка B: новые функции и @Composable в production не должны быть мёртвым кодом
+    skip_fn_names = {
+        "onCreate", "onDestroy", "onResume", "onPause", "onStart", "onStop",
+        "dispatchKeyEvent", "onKeyDown", "onKeyUp", "onServiceConnected",
+        "onInterrupt", "onAccessibilityEvent", "toString", "equals", "hashCode",
+    }
+    for rel, added_lines in added_by_file.items():
+        if not rel.startswith("app/src/main/java/") or rel == DEVICE_QUIRKS_PATH:
+            continue
+        for ln in added_lines:
+            s = ln.strip()
+            if s.startswith(("//", "/*", "*", "override ")):
+                continue
+            m_fn = re.match(
+                r"^(?:@[A-Za-z0-9_]+(?:\([^)]*\))?\s+)*(?:(?:private|internal|protected|public)\s+)?"
+                r"(?:inline\s+|suspend\s+|tailrec\s+|operator\s+|infix\s+)*"
+                r"fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z0-9_<>?.,]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+                s,
+            )
+            if not m_fn:
+                continue
+            fn_name = m_fn.group(1)
+            if len(fn_name) < 5 or fn_name in skip_fn_names:
+                continue
+            decl_pat = re.compile(rf"\bfun\s+(?:<[^>]+>\s+)?(?:[A-Za-z0-9_<>?.,]+\.)?{re.escape(fn_name)}\s*\(")
+            call_pat = re.compile(rf"(?:\b{re.escape(fn_name)}\s*(?:<[^>]+>)?\s*(?:\(|\{{)|::{re.escape(fn_name)}\b)")
+            called = False
+            for txt in main_texts.values():
+                for src_ln in txt.splitlines():
+                    src_s = src_ln.strip()
+                    if src_s.startswith(("//", "/*", "*")) or decl_pat.search(src_s):
+                        continue
+                    if call_pat.search(src_s):
+                        called = True
+                        break
+                if called:
+                    break
+            if not called:
+                return (
+                    False,
+                    f"Мёртвый код: новая функция `{fn_name}` в `{rel}` объявлена, но нигде не вызывается в рабочем коде "
+                    f"(app/src/main/java/). Обязательно вызови `{fn_name}(...)` в реальном runtime-потоке или UI!"
+                )
+
+    # Проверка C: содержательный runtime-caller для DeviceQuirks в bug_fix
+    if agent_mode != "feature_implement" and DEVICE_QUIRKS_PATH in touched:
+        quirks_added = "\n".join(added_by_file.get(DEVICE_QUIRKS_PATH, []))
+        new_quirk_ids = re.findall(r"\bconst\s+val\s+(QUIRK_[A-Z0-9_]+)\b", quirks_added)
+        new_profile_props = re.findall(r"\bval\s+([a-z][A-Za-z0-9_]*)\s*:\s*(?:Boolean|Int|Long|String|Float)\b", quirks_added)
+        expected_tokens = set(new_quirk_ids + new_profile_props)
+
+        runtime_callers = [
+            p for p in touched
+            if p.startswith("app/src/main/java/") and p != DEVICE_QUIRKS_PATH
+        ]
+        meaningful_runtime_lines: list[tuple[str, str]] = []
+        for rc in runtime_callers:
+            for ln in added_by_file.get(rc, []):
+                s = ln.strip()
+                if not s or s.startswith(("//", "/*", "*", "*/", "import ", "package ")):
+                    continue
+                meaningful_runtime_lines.append((rc, s))
+
+        if len(meaningful_runtime_lines) < 3:
+            return (
+                False,
+                f"Слишком тонкий патч-заглушка в runtime-файлах ({len(meaningful_runtime_lines)} < 3 значимых строк). "
+                "Реализуй полноценное исправление проблемы в целевом файле (обработчик/слушатель/логика под DeviceQuirks)."
+            )
+
+        runtime_code_blob = "\n".join(s for _, s in meaningful_runtime_lines)
+        uses_new_quirk = (
+            any(re.search(rf"\b{re.escape(tok)}\b", runtime_code_blob) for tok in expected_tokens)
+            if expected_tokens
+            else ("DeviceQuirks." in runtime_code_blob)
+        )
+        if not uses_new_quirk:
+            return (
+                False,
+                f"Новый квирк из DeviceQuirks.kt ({', '.join(sorted(expected_tokens)) or 'DeviceQuirks'}) не используется "
+                "в логике runtime-файлов! Подключи именно добавленный квирк в рабочем коде."
+            )
+
+        for rc, s in meaningful_runtime_lines:
+            m_val = re.match(r"^val\s+([A-Za-z_][A-Za-z0-9_]*)\s*=.*DeviceQuirks\b", s)
+            if m_val:
+                vname = m_val.group(1)
+                rc_lines = [
+                    x.strip() for x in main_texts.get(rc, "").splitlines()
+                    if x.strip() and not x.strip().startswith(("//", "/*", "*"))
+                ]
+                occ = sum(len(re.findall(rf"\b{re.escape(vname)}\b", xl)) for xl in rc_lines)
+                if occ < 2:
+                    return (
+                        False,
+                        f"Неиспользуемая переменная `{vname}` с результатом DeviceQuirks в `{rc}` — используй её в реальном условии `if`!"
+                    )
+
+    return True, "OK (substance & wiring verified)"
+
+
 def list_kotlin_files() -> list[str]:
     files = []
     for base in ("app/src/main/java/com/example/smarttvtuner", "app/src/test/java/com/example/smarttvtuner"):
@@ -280,6 +442,28 @@ def extract_json(raw: str) -> dict:
     raise ValueError("JSON root object not found or invalid")
 
 
+def _summarize_omitted_decls(lines: list[str], start_idx: int, end_idx: int, max_items: int = 16) -> str:
+    if end_idx <= start_idx:
+        return ""
+    decl_re = re.compile(
+        r"^(?:@[A-Za-z0-9_]+(?:\([^)]*\))?\s+)*(?:(?:private|internal|protected|public|override|suspend|inline)\s+)*"
+        r"(?:fun|class|data\s+class|object|interface)\s+[A-Za-z0-9_<>.,\s()]+"
+        r"|^(?:DisposableEffect|LaunchedEffect)\s*\("
+        r"|\b(?:Player\.Listener|onPlayerError|onKeyEvent|onPreviewKeyEvent|AudioManager)\b"
+    )
+    found: list[str] = []
+    for idx in range(start_idx, end_idx):
+        s = lines[idx].strip()
+        if not s or s.startswith(("//", "/*", "*", "import ")):
+            continue
+        if decl_re.search(s):
+            compact = re.sub(r"\s+", " ", s)[:72]
+            found.append(f"L{idx + 1}: {compact}")
+            if len(found) >= max_items:
+                break
+    return "; ".join(found)
+
+
 def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MAX_CHARS_PER_FILE) -> str:
     norm = text.replace("\r\n", "\n")
     if len(norm) <= max_chars:
@@ -294,7 +478,7 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
     tail_start = max(head_end, n - 85)
     head_chunk = "\n".join(lines[:head_end])
     tail_chunk = "\n".join(lines[tail_start:]) if tail_start < n else ""
-    middle_budget = max(0, max_chars - len(head_chunk) - len(tail_chunk) - 240)
+    middle_budget = max(0, max_chars - len(head_chunk) - len(tail_chunk) - 1200)
 
     middle_intervals: list[tuple[int, int]] = []
     kws = [k.strip().lower() for k in keywords if len(k.strip()) >= 3]
@@ -319,7 +503,12 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
     used_mid = 0
     prev_end = head_end
     for a, b in merged:
-        sep = f"\n// ... [lines {prev_end + 1}..{a} omitted] ...\n" if a > prev_end else "\n"
+        if a > prev_end:
+            outline = _summarize_omitted_decls(lines, prev_end, a)
+            outline_part = f"; key decls: {outline}" if outline else ""
+            sep = f"\n// ... [lines {prev_end + 1}..{a} omitted{outline_part}] ...\n"
+        else:
+            sep = "\n"
         chunk = "\n".join(lines[a:b])
         piece = sep + chunk
         if used_mid + len(piece) > middle_budget:
@@ -332,7 +521,12 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
         prev_end = b
 
     if tail_chunk:
-        tail_sep = f"\n// ... [lines {prev_end + 1}..{tail_start} omitted] ...\n" if tail_start > prev_end else "\n"
+        if tail_start > prev_end:
+            outline = _summarize_omitted_decls(lines, prev_end, tail_start)
+            outline_part = f"; key decls: {outline}" if outline else ""
+            tail_sep = f"\n// ... [lines {prev_end + 1}..{tail_start} omitted{outline_part}] ...\n"
+        else:
+            tail_sep = "\n"
         parts.append(tail_sep + tail_chunk)
     return "".join(parts)
 
@@ -667,8 +861,10 @@ def main():
         f"Список Kotlin-файлов проекта:\n" + "\n".join(all_kt) + "\n\n"
         "Подсказка архитектуры: ActiveOverlay и LauncherUiState находятся в model/LauncherModels.kt; "
         "при добавлении нового ActiveOverlay обязательно нужны правки в ui/LauncherScreen.kt, ui/components/GlassOverlays.kt и MainActivity.kt (readableOverlayName).\n"
-        'Верни JSON по схеме: {"files": ["app/src/...kt"], "search_keywords": ["Weather", "onOpenWeatherCity", ...], "initial_hypothesis_ru": "краткая гипотеза"}'
-        f" (максимум {max_select_files} целевых файлов и 4–10 Kotlin-идентификаторов/ключевых слов для точного поиска фрагментов в больших файлах)."
+        "ВАЖНО про search_keywords: указывай ТОЛЬКО уже СУЩЕСТВУЮЩИЕ в проекте Kotlin-идентификаторы (например ExoPlayer, onPlayerError, AudioManager, openCityPicker, playChannel), "
+        "а НЕ имена новых функций или квирков, которых ещё нет в коде!\n"
+        'Верни JSON по схеме: {"files": ["app/src/...kt"], "search_keywords": ["ExoPlayer", "onPlayerError", ...], "initial_hypothesis_ru": "краткая гипотеза"}'
+        f" (максимум {max_select_files} целевых файлов и 4–10 существующих Kotlin-идентификаторов для точного поиска фрагментов в больших файлах)."
     )
     sel = call_gemini_json(
         select_prompt,
@@ -683,11 +879,15 @@ def main():
     search_keywords = [str(k) for k in (sel.get("search_keywords") or []) if str(k).strip()]
     domain_text = f"{issue_title}\n{issue_body}".lower()
     domain_hints = [
-        (r"погод|weather|прогноз|forecast", ["Weather", "CityPicker", "openCityPicker", "fetchWeather", "onOpenWeatherCity"]),
-        (r"громк|volume|звук|cec", ["KEYCODE_VOLUME", "STREAM_MUSIC", "AudioManager"]),
-        (r"питани|выключ|power|сон|sleep", ["KEYCODE_POWER", "sleepTimer", "LOCK_SCREEN"]),
-        (r"торсерв|torrserve|установ|источник|apk", ["TorrServe", "canRequestPackageInstalls", "REQUEST_INSTALL_PACKAGES"]),
-        (r"микрофон|голос|voice|ассистент", ["SpeechRecognizer", "katniss", "KEYCODE_ASSIST"]),
+        (r"погод|weather|прогноз|forecast", ["Weather", "CityPicker", "openCityPicker", "fetchWeather", "onOpenWeatherCity", "WeatherData"]),
+        (r"iptv|exoplayer|audiofocus|плеер|поток|reconnect|буфер|заикан|аудиофокус", ["ExoPlayer", "onPlayerError", "Player.Listener", "AudioManager", "DisposableEffect", "LaunchedEffect", "playbackState", "playChannel", "IptvPlayerOverlay"]),
+        (r"громк|volume|звук|cec", ["KEYCODE_VOLUME", "STREAM_MUSIC", "AudioManager", "dispatchKeyEvent", "onKeyEvent"]),
+        (r"питани|выключ|power|сон|sleep", ["KEYCODE_POWER", "sleepTimer", "LOCK_SCREEN", "SleepModeOverlay"]),
+        (r"торсерв|torrserve|установ|источник|apk", ["TorrServe", "canRequestPackageInstalls", "REQUEST_INSTALL_PACKAGES", "ACTION_MANAGE_UNKNOWN_APP_SOURCES", "installApk"]),
+        (r"микрофон|голос|voice|ассистент", ["SpeechRecognizer", "katniss", "KEYCODE_ASSIST", "startDirectSpeech", "stopDirectSpeech", "askAiAssistant"]),
+        (r"пульт|кнопк|домой|home|remote|key\s?trace", ["onKeyEvent", "dispatchKeyEvent", "FLAG_REQUEST_FILTER_KEY_EVENTS", "KNOWN_STOCK_HOME_PACKAGES", "CustomButton"]),
+        (r"детск|kids|pin|пин|скры|приложен", ["ActiveOverlay", "LauncherUiState", "hiddenPackages", "SettingsOverlay", "AppCard"]),
+        (r"lampa|ламп|истори|полк|рекоменд|drawer", ["LampaRecommendations", "WatchHistory", "ShelvesDrawer", "MediaHistoryShelves", "syncLampaPreset"]),
     ]
     for pattern, extra_kws in domain_hints:
         if re.search(pattern, domain_text):
@@ -807,7 +1007,8 @@ def main():
             "новый Composable-оверлей, модель данных или сетевой запрос; смело реализуй её в выбранных файлах в стиле существующих оверлеев проекта.\n"
             "8) В Compose-файлах проверяй необходимые импорты (`getValue`, `setValue`, `Box`, `remember`, `mutableStateOf`); "
             "в `LauncherScreen.kt` нет поля `viewModel` — используй `state` и колбэки из параметров; при добавлении нового `ActiveOverlay` "
-            "обновляй исчерпывающие `when` в `MainActivity.kt`, `LauncherScreen.kt` и `GlassOverlays.kt`.\n"
+            "обновляй исчерпывающие `when` в `MainActivity.kt`, `LauncherScreen.kt` и `GlassOverlays.kt`, а каждый новый `ActiveOverlay` "
+            "и каждый новый `@Composable`/хелпер ОБЯЗАТЕЛЬНО вызывай в реальном рабочем коде (мёртвый/неподключённый код автоматически отклоняется!).\n"
             f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
             "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
@@ -830,6 +1031,7 @@ def main():
             "- Поставь `fix_scope: \"device_specific\"`, зарегистрируй правило с точным `DeviceMatcher` под устройство из отчёта "
             f"({device_desc}) в `DeviceQuirks.kt`, оберни правку в проверку `DeviceQuirks.isQuirkActive(context, ...)` "
             "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
+            "- ВАЖНО против заглушек: в целевом runtime-файле реализуй ПОЛНОЦЕННОЕ рабочее исправление (реальный обработчик, слушатель, вызов всех новых хелперов, без 1-строчных заглушек и неиспользуемых `val`!).\n"
             "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n"
             "- В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше.\n\n"
             "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
@@ -903,6 +1105,15 @@ def main():
                 last_error_log = iso_msg
                 continue
 
+        diff_now_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
+        ok_sub, sub_msg = validate_patch_substance(agent_mode, edits_list, touched, diff_now_text)
+        log(f"[AI] Attempt {attempt} substance check: {ok_sub} — {sub_msg}")
+        if not ok_sub:
+            last_diff_text = diff_now_text
+            revert_git_changes()
+            last_error_log = sub_msg
+            continue
+
         ok_build, build_tail = run_gradle_verify()
         log(f"[AI] Attempt {attempt} gradle verify: {ok_build}")
         if ok_build:
@@ -910,7 +1121,7 @@ def main():
             guard_desc = str(plan.get("target_device_guard_ru", device_desc))
             if dry_run:
                 diff_stat_out = subprocess.run(["git", "diff", "--stat"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
-                diff_preview = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout[:4000]
+                diff_preview = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout[:7500]
                 revert_git_changes()
                 md = (
                     f"### 🧪 [DRY-RUN ТЕСТ ПРОЙДЕН] Облачный ИИ-агент (Issue #{issue_num}, попытка {attempt}/3)\n\n"
@@ -919,7 +1130,7 @@ def main():
                     f"- **Что подготовлено:** {fix_summary}\n"
                     f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
                     f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
-                    f"- **Проверки CI:** `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅\n\n"
+                    f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `Substance & wiring` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅\n\n"
                     f"<details><summary>Статистика и фрагмент патча (откачен после dry-run)</summary>\n\n```text\n{diff_stat_out}\n```\n\n```diff\n{diff_preview}\n```\n</details>"
                 )
                 write_report(md)
@@ -944,7 +1155,7 @@ def main():
                 f"- **Что сделано:** {fix_summary}\n"
                 f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
                 f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
-                f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
+                f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `Substance & wiring` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
             )
             write_report(md)
             write_github_output(
