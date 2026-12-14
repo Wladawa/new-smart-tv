@@ -45,12 +45,24 @@ GEMINI_MODELS = [
     "gemini-3.7-flash",
     "gemini-flash-latest",
 ]
+GEMINI_MODELS_FAST = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
+]
+GEMINI_MODELS_CODE = [
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.8-flash",
+    "gemini-flash-latest",
+]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
 MAX_FILES_PER_FEATURE = 8
 MAX_CHANGED_LINES_FEATURE = 450
-MAX_CHARS_PER_FILE = 24_000
-MAX_TOTAL_CONTEXT_CHARS = 135_000
+MAX_CHARS_PER_FILE = 36_000
+MAX_TOTAL_CONTEXT_CHARS = 185_000
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 CORE_UI_WIRING_FILES = (
@@ -277,38 +289,51 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
     if n == 0:
         return norm
 
-    intervals: list[tuple[int, int]] = [(0, min(85, n)), (max(0, n - 85), n)]
-    kws = [k.strip().lower() for k in keywords if len(k.strip()) >= 3]
-    if kws:
-        for idx, ln in enumerate(lines):
-            low = ln.lower()
-            if any(k in low for k in kws):
-                intervals.append((max(0, idx - 25), min(n, idx + 30)))
+    head_end = min(85, n)
+    tail_start = max(head_end, n - 85)
+    head_chunk = "\n".join(lines[:head_end])
+    tail_chunk = "\n".join(lines[tail_start:]) if tail_start < n else ""
+    middle_budget = max(0, max_chars - len(head_chunk) - len(tail_chunk) - 240)
 
-    intervals.sort()
+    middle_intervals: list[tuple[int, int]] = []
+    kws = [k.strip().lower() for k in keywords if len(k.strip()) >= 3]
+    if kws and tail_start > head_end and middle_budget > 300:
+        for idx in range(head_end, tail_start):
+            low = lines[idx].lower()
+            if any(k in low for k in kws):
+                a = max(head_end, idx - 25)
+                b = min(tail_start, idx + 30)
+                if b > a:
+                    middle_intervals.append((a, b))
+
+    middle_intervals.sort()
     merged: list[list[int]] = []
-    for a, b in intervals:
+    for a, b in middle_intervals:
         if not merged or a > merged[-1][1] + 5:
             merged.append([a, b])
         else:
             merged[-1][1] = max(merged[-1][1], b)
 
-    out_parts: list[str] = []
-    total_len = 0
-    prev_end = 0
+    parts: list[str] = [head_chunk]
+    used_mid = 0
+    prev_end = head_end
     for a, b in merged:
-        sep = f"\n// ... [lines {prev_end + 1}..{a} omitted] ...\n" if prev_end > 0 and a > prev_end else ""
+        sep = f"\n// ... [lines {prev_end + 1}..{a} omitted] ...\n" if a > prev_end else "\n"
         chunk = "\n".join(lines[a:b])
         piece = sep + chunk
-        if total_len + len(piece) > max_chars:
-            avail = max_chars - total_len
+        if used_mid + len(piece) > middle_budget:
+            avail = middle_budget - used_mid
             if avail > 300:
-                out_parts.append(piece[:avail] + "\n// ...[budget limit reached]")
+                parts.append(piece[:avail] + "\n// ...[middle budget reached]")
             break
-        out_parts.append(piece)
-        total_len += len(piece)
+        parts.append(piece)
+        used_mid += len(piece)
         prev_end = b
-    return "".join(out_parts)
+
+    if tail_chunk:
+        tail_sep = f"\n// ... [lines {prev_end + 1}..{tail_start} omitted] ...\n" if tail_start > prev_end else "\n"
+        parts.append(tail_sep + tail_chunk)
+    return "".join(parts)
 
 
 def call_gemini_json(
@@ -317,9 +342,12 @@ def call_gemini_json(
     api_key: str,
     schema: dict | None = None,
     timeout_sec: int = 75,
+    models: list[str] | None = None,
+    thinking_budget: int | None = None,
 ) -> dict:
     global _last_good_model
     last_err = ""
+    base_models = list(models) if models else list(GEMINI_MODELS)
     gen_cfg: dict = {
         "temperature": 0.15,
         "maxOutputTokens": 32768,
@@ -327,26 +355,29 @@ def call_gemini_json(
     }
     if schema is not None:
         gen_cfg["responseSchema"] = schema
+    if thinking_budget is not None:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": thinking_budget}
 
     candidates_order = []
-    if _last_good_model and _last_good_model not in _broken_models:
+    if _last_good_model and _last_good_model in base_models and _last_good_model not in _broken_models:
         candidates_order.append(_last_good_model)
-    for m in GEMINI_MODELS:
+    for m in base_models:
         if m not in _broken_models and m != _last_good_model:
             candidates_order.append(m)
     if not candidates_order:
         _broken_models.clear()
-        candidates_order = list(GEMINI_MODELS)
+        candidates_order = base_models
 
     for model in candidates_order:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        payload = {
-            "systemInstruction": {"parts": [{"text": system_instruction}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": gen_cfg,
-        }
-        data = json.dumps(payload).encode("utf-8")
+        cfg_now = dict(gen_cfg)
         for retry in range(2):
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_instruction}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": cfg_now,
+            }
+            data = json.dumps(payload).encode("utf-8")
             log(f"[AI] Calling {model} (timeout={timeout_sec}s, prompt_chars={len(prompt)})...")
             req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
             try:
@@ -376,6 +407,10 @@ def call_gemini_json(
                 err_body = e.read().decode("utf-8", errors="ignore")[:300]
                 last_err = f"{model} HTTP {e.code}: {err_body}"
                 log(f"[AI] Warning: {last_err}")
+                if e.code == 400 and "thinking" in err_body.lower() and "thinkingConfig" in cfg_now and retry == 0:
+                    cfg_now = dict(cfg_now)
+                    cfg_now.pop("thinkingConfig", None)
+                    continue
                 if e.code in (404, 429):
                     _broken_models.add(model)
                     if _last_good_model == model:
@@ -529,19 +564,30 @@ def revert_git_changes():
     subprocess.run(["git", "checkout", "--", "."], cwd=ROOT, check=False)
 
 
+def _log_gradle_failure(stage: str, tail: str):
+    err_lines = [ln for ln in tail.splitlines() if re.search(r"(^e:\s|FAILURE:|FAILED|Exception|Unresolved|Overload|Conflicting)", ln)]
+    snippet = err_lines[-25:] if err_lines else tail.splitlines()[-25:]
+    log(f"[AI] {stage} error tail:\n" + "\n".join(snippet))
+
+
 def run_gradle_verify() -> tuple[bool, str]:
     log("[AI] Stage 1 Gradle: testDebugUnitTest compileReleaseKotlin...")
     cmd1 = ["./gradlew", "testDebugUnitTest", "compileReleaseKotlin", "--console=plain"]
     proc1 = subprocess.run(cmd1, cwd=ROOT, capture_output=True, text=True)
     if proc1.returncode != 0:
         combined1 = (proc1.stdout or "") + "\n" + (proc1.stderr or "")
-        return False, "\n".join(combined1.splitlines()[-120:])
+        tail1 = "\n".join(combined1.splitlines()[-120:])
+        _log_gradle_failure("Stage 1", tail1)
+        return False, tail1
 
     log("[AI] Stage 2 Gradle: lintVitalRelease assembleRelease...")
     cmd2 = ["./gradlew", "lintVitalRelease", "assembleRelease", "--console=plain"]
     proc2 = subprocess.run(cmd2, cwd=ROOT, capture_output=True, text=True)
     combined2 = (proc2.stdout or "") + "\n" + (proc2.stderr or "")
-    return proc2.returncode == 0, "\n".join(combined2.splitlines()[-120:])
+    tail2 = "\n".join(combined2.splitlines()[-120:])
+    if proc2.returncode != 0:
+        _log_gradle_failure("Stage 2", tail2)
+    return proc2.returncode == 0, tail2
 
 
 def write_github_output(values: dict[str, str]):
@@ -610,9 +656,30 @@ def main():
         'Верни JSON по схеме: {"files": ["app/src/...kt"], "search_keywords": ["Weather", "onOpenWeatherCity", ...], "initial_hypothesis_ru": "краткая гипотеза"}'
         f" (максимум {max_select_files} целевых файлов и 4–10 Kotlin-идентификаторов/ключевых слов для точного поиска фрагментов в больших файлах)."
     )
-    sel = call_gemini_json(select_prompt, system_prompt, api_key, schema=SCHEMA_SELECT, timeout_sec=35)
+    sel = call_gemini_json(
+        select_prompt,
+        system_prompt,
+        api_key,
+        schema=SCHEMA_SELECT,
+        timeout_sec=35,
+        models=GEMINI_MODELS_FAST,
+        thinking_budget=0,
+    )
     chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:max_select_files]
     search_keywords = [str(k) for k in (sel.get("search_keywords") or []) if str(k).strip()]
+    domain_text = f"{issue_title}\n{issue_body}".lower()
+    domain_hints = [
+        (r"погод|weather|прогноз|forecast", ["Weather", "CityPicker", "openCityPicker", "fetchWeather", "onOpenWeatherCity"]),
+        (r"громк|volume|звук|cec", ["KEYCODE_VOLUME", "STREAM_MUSIC", "AudioManager"]),
+        (r"питани|выключ|power|сон|sleep", ["KEYCODE_POWER", "sleepTimer", "LOCK_SCREEN"]),
+        (r"торсерв|torrserve|установ|источник|apk", ["TorrServe", "canRequestPackageInstalls", "REQUEST_INSTALL_PACKAGES"]),
+        (r"микрофон|голос|voice|ассистент", ["SpeechRecognizer", "katniss", "KEYCODE_ASSIST"]),
+    ]
+    for pattern, extra_kws in domain_hints:
+        if re.search(pattern, domain_text):
+            for kw in extra_kws:
+                if kw not in search_keywords:
+                    search_keywords.append(kw)
     if agent_mode == "bug_fix":
         for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
             if (ROOT / extra_path).exists() and extra_path not in chosen:
@@ -663,7 +730,15 @@ def main():
             "критических правил AGENTS.md (D-Pad фокус, 2 ГБ ОЗУ, Google TV Accessibility, изоляция по устройствам).\n"
             "Верни строго JSON по схеме: feasibility, title_ru, summary_ru, ux_tv_plan_ru, files_plan, risks_ru, recommended_scope."
         )
-        prop = call_gemini_json(proposal_prompt, system_prompt, api_key, schema=SCHEMA_PROPOSAL, timeout_sec=50)
+        prop = call_gemini_json(
+            proposal_prompt,
+            system_prompt,
+            api_key,
+            schema=SCHEMA_PROPOSAL,
+            timeout_sec=50,
+            models=GEMINI_MODELS_FAST,
+            thinking_budget=512,
+        )
         feasibility = str(prop.get("feasibility", "ready"))
         files_plan = prop.get("files_plan") or chosen
         files_md = ", ".join(f"`{f}`" for f in files_plan[:6])
@@ -754,7 +829,15 @@ def main():
                 f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}\n"
                 f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
             )
-        plan = call_gemini_json(prompt_now, system_prompt, api_key, schema=patch_schema, timeout_sec=75)
+        plan = call_gemini_json(
+            prompt_now,
+            system_prompt,
+            api_key,
+            schema=patch_schema,
+            timeout_sec=75,
+            models=GEMINI_MODELS_CODE,
+            thinking_budget=1024,
+        )
         can_fix = bool(plan.get("can_autofix", False))
         confidence = str(plan.get("confidence", "low")).lower()
         root_cause = str(plan.get("root_cause_ru", "Не указана"))
