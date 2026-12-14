@@ -52,10 +52,11 @@ GEMINI_MODELS_FAST = [
 ]
 GEMINI_MODELS_CODE = [
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-flash-lite-latest",
+    "gemini-3.6-flash",
+    "gemini-3-flash-preview",
     "gemini-3.8-flash",
     "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
 ]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
@@ -67,6 +68,7 @@ DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 CORE_UI_WIRING_FILES = (
     "app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt",
+    "app/src/main/java/com/example/smarttvtuner/viewmodel/LauncherViewModel.kt",
     "app/src/main/java/com/example/smarttvtuner/ui/LauncherScreen.kt",
     "app/src/main/java/com/example/smarttvtuner/ui/components/GlassOverlays.kt",
     "app/src/main/java/com/example/smarttvtuner/MainActivity.kt",
@@ -727,15 +729,21 @@ def call_gemini_json(
                     log(f"[AI] Warning: {last_err} (preview={text[:200]!r})")
                     break
             except urllib.error.HTTPError as e:
-                err_body = e.read().decode("utf-8", errors="ignore")[:800]
-                last_err = f"{model} HTTP {e.code}: {err_body[:350]}"
+                err_body = e.read().decode("utf-8", errors="ignore")[:900]
+                last_err = f"{model} HTTP {e.code}: {err_body[:700]}"
                 log(f"[AI] Warning: {last_err}")
                 if e.code == 400 and "thinkingConfig" in cfg_now and retry == 0:
                     cfg_now = dict(cfg_now)
                     cfg_now.pop("thinkingConfig", None)
                     continue
                 if e.code == 429:
-                    if "limit: 0" in err_body.lower() or retry >= 1 or model != "gemini-3.5-flash":
+                    low_err = err_body.lower()
+                    is_daily_or_zero = (
+                        "limit: 0" in low_err
+                        or "perday" in low_err
+                        or "generate_content_free_tier_requests" in low_err
+                    )
+                    if is_daily_or_zero or retry >= 1 or model not in ("gemini-3.5-flash", "gemini-3.6-flash", "gemini-3-flash-preview"):
                         _broken_models.add(model)
                         if _last_good_model == model:
                             _last_good_model = None
