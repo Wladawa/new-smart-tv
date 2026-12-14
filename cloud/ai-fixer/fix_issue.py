@@ -358,12 +358,7 @@ def call_gemini_json(
     if thinking_budget is not None:
         gen_cfg["thinkingConfig"] = {"thinkingBudget": thinking_budget}
 
-    candidates_order = []
-    if _last_good_model and _last_good_model in base_models and _last_good_model not in _broken_models:
-        candidates_order.append(_last_good_model)
-    for m in base_models:
-        if m not in _broken_models and m != _last_good_model:
-            candidates_order.append(m)
+    candidates_order = [m for m in base_models if m not in _broken_models]
     if not candidates_order:
         _broken_models.clear()
         candidates_order = base_models
@@ -494,7 +489,8 @@ def _fuzzy_line_block_replace(content: str, search: str, replace: str, rel: str)
         if anchor and anchor[:24] in ln
     ][:4]
     hint_suffix = f" Возможные строки: {'; '.join(hint_lines)}" if hint_lines else f" Всего строк в файле: {len(file_lines)}."
-    return False, content, f"Фрагмент search не найден в {rel}.{hint_suffix}"
+    search_preview = repr(search.strip()[:100])
+    return False, content, f"Фрагмент search не найден в {rel} (search={search_preview}).{hint_suffix}"
 
 
 def apply_edits(
@@ -783,6 +779,8 @@ def main():
             "5) По возможности добавь JVM unit-тест в app/src/test/ для новой логики.\n"
             "6) В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше (с точным отступом). "
             "Если ставишь can_autofix=true, массив edits[] ОБЯЗАТЕЛЬНО должен содержать правки!\n"
+            "7) Владелец уже утвердил эту функцию — не отклоняй её с `can_autofix=false` из-за необходимости добавить "
+            "новый Composable-оверлей, модель данных или сетевой запрос; смело реализуй её в выбранных файлах в стиле существующих оверлеев проекта.\n"
             f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
             "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
@@ -834,7 +832,7 @@ def main():
             system_prompt,
             api_key,
             schema=patch_schema,
-            timeout_sec=75,
+            timeout_sec=90,
             models=GEMINI_MODELS_CODE,
             thinking_budget=512,
         )
