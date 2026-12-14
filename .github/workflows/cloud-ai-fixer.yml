@@ -30,6 +30,7 @@ jobs:
   diagnose-fix-and-release:
     name: AI Architect, Fixer, Feature Developer & Auto-Release OTA
     runs-on: ubuntu-latest
+    timeout-minutes: 18
     concurrency:
       group: cloud-ai-fixer
       cancel-in-progress: false
@@ -300,6 +301,7 @@ jobs:
         if: steps.issue.outputs.mode != 'skip' && steps.cooldown.outputs.blocked != 'true'
         id: fixer
         env:
+          PYTHONUNBUFFERED: "1"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.DEFAULT_GEMINI_API_KEY }}
           ISSUE_NUMBER: ${{ steps.issue.outputs.number }}
           AGENT_MODE: ${{ steps.issue.outputs.mode }}
@@ -413,13 +415,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUM: ${{ steps.issue.outputs.number }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: |
           if [ -f fixer_report.md ]; then
             gh issue comment "$ISSUE_NUM" --body-file fixer_report.md
           else
             gh issue comment "$ISSUE_NUM" --body "⚠️ Облачный ИИ-агент завершил работу без автовыпуска — требуется проверка разработчиком."
           fi
-          gh issue edit "$ISSUE_NUM" --add-label "ai-needs-human" || true
+          if [ "$DRY_RUN" != "true" ]; then
+            gh issue edit "$ISSUE_NUM" --add-label "ai-needs-human" || true
+          fi
 
       - name: Cleanup sensitive files
         if: always()
