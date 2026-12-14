@@ -61,8 +61,8 @@ MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
 MAX_FILES_PER_FEATURE = 8
 MAX_CHANGED_LINES_FEATURE = 450
-MAX_CHARS_PER_FILE = 36_000
-MAX_TOTAL_CONTEXT_CHARS = 185_000
+MAX_CHARS_PER_FILE = 24_000
+MAX_TOTAL_CONTEXT_CHARS = 125_000
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 CORE_UI_WIRING_FILES = (
@@ -948,6 +948,66 @@ def run_gradle_verify() -> tuple[bool, str]:
     return _run_gradle_stage("Stage 2", ["lintVitalRelease", "assembleRelease"])
 
 
+def _current_modified_files() -> list[str]:
+    res = subprocess.run(["git", "diff", "--name-only"], cwd=ROOT, capture_output=True, text=True)
+    return [ln.strip() for ln in res.stdout.splitlines() if ln.strip() and is_safe_path(ln.strip())]
+
+
+def _extract_error_file_paths(error_tail: str, fallback_files: list[str]) -> list[str]:
+    found: list[str] = []
+    for m in re.finditer(r"(app/src/(?:main|test)/java/com/example/smarttvtuner/[A-Za-z0-9_./-]+\.kt)", error_tail):
+        p = m.group(1)
+        if p not in found and is_safe_path(p) and (ROOT / p).exists():
+            found.append(p)
+    for p in fallback_files:
+        if p not in found and is_safe_path(p) and (ROOT / p).exists():
+            found.append(p)
+    return found[:MAX_FILES_PER_FEATURE]
+
+
+def _build_incremental_error_context(error_tail: str, error_files: list[str], max_per_file: int = 18_000) -> str:
+    err_lines_by_file: dict[str, list[int]] = {}
+    for m in re.finditer(r"(app/src/(?:main|test)/java/com/example/smarttvtuner/[A-Za-z0-9_./-]+\.kt):(\d+)", error_tail):
+        err_lines_by_file.setdefault(m.group(1), []).append(int(m.group(2)))
+
+    blobs: list[str] = []
+    for rel in error_files:
+        raw = (ROOT / rel).read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
+        if len(raw) <= max_per_file:
+            blobs.append(f"=== CURRENT EDITED FILE: {rel} ===\n{raw}")
+            continue
+        lines = raw.splitlines()
+        n = len(lines)
+        intervals: list[list[int]] = [[0, min(65, n)]]
+        for ln_num in err_lines_by_file.get(rel, []):
+            a = max(0, ln_num - 46)
+            b = min(n, ln_num + 45)
+            intervals.append([a, b])
+        intervals.sort()
+        merged: list[list[int]] = []
+        for a, b in intervals:
+            if not merged or a > merged[-1][1] + 5:
+                merged.append([a, b])
+            else:
+                merged[-1][1] = max(merged[-1][1], b)
+        if len(merged) == 1 and n > 65:
+            snippet = build_smart_file_context(raw, ["when", "ActiveOverlay", "Locale", "Composable"], max_chars=max_per_file)
+            blobs.append(f"=== CURRENT EDITED FILE: {rel} ===\n{snippet}")
+            continue
+        parts: list[str] = []
+        prev = 0
+        for a, b in merged:
+            if a > prev:
+                parts.append(f"// ... [lines {prev + 1}..{a} omitted] ...")
+            parts.append("\n".join(lines[a:b]))
+            prev = b
+        if prev < n:
+            parts.append(f"// ... [lines {prev + 1}..{n} omitted] ...")
+        chunk = "\n".join(parts)[:max_per_file]
+        blobs.append(f"=== CURRENT EDITED FILE: {rel} ===\n{chunk}")
+    return "\n\n".join(blobs)
+
+
 def write_github_output(values: dict[str, str]):
     out_path = os.environ.get("GITHUB_OUTPUT")
     if not out_path:
@@ -1163,7 +1223,7 @@ def main():
             "Если ставишь can_autofix=true, массив edits[] ОБЯЗАТЕЛЬНО должен содержать правки!\n"
             "7) Владелец уже утвердил эту функцию — не отклоняй её с `can_autofix=false` из-за необходимости добавить "
             "новый Composable-оверлей, модель данных или сетевой запрос; смело реализуй её в выбранных файлах в стиле существующих оверлеев проекта.\n"
-            "8) В Compose-файлах проверяй необходимые импорты (`getValue`, `setValue`, `Box`, `remember`, `mutableStateOf`); "
+            "8) В Compose-файлах проверяй необходимые импорты (`getValue`, `setValue`, `Box`, `remember`, `mutableStateOf`), а также стандартные классы (`Locale`, `Build`, `JSONObject`, `SimpleDateFormat`) в шапке файла; "
             "в `LauncherScreen.kt` нет поля `viewModel` — используй `state` и колбэки из параметров; при добавлении нового `ActiveOverlay` "
             "обновляй исчерпывающие `when` в `MainActivity.kt`, `LauncherScreen.kt` и `GlassOverlays.kt`, а каждый новый `ActiveOverlay` "
             "и каждый новый `@Composable`/хелпер ОБЯЗАТЕЛЬНО вызывай в реальном рабочем коде (мёртвый/неподключённый код автоматически отклоняется!).\n"
@@ -1191,7 +1251,8 @@ def main():
             "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
             "- ВАЖНО против заглушек: в целевом runtime-файле реализуй ПОЛНОЦЕННОЕ рабочее исправление (реальный обработчик, слушатель, вызов всех новых хелперов, без 1-строчных заглушек и неиспользуемых `val`!).\n"
             "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n"
-            "- В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше.\n\n"
+            "- В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше.\n"
+            "- ОБЯЗАТЕЛЬНО проверяй наличие `import` в шапке файла при использовании `Locale`, `Build`, `JSONObject`, `SimpleDateFormat`, `getValue`, `setValue`.\n\n"
             "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
             "ставь can_autofix=true и confidence='high'.\n"
             "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
@@ -1205,36 +1266,70 @@ def main():
     last_error_log = ""
     last_diff_text = ""
     plan = {}
+    base_plan = {}
+    working_tree_has_patch = False
 
     for attempt in range(1, 4):
-        prompt_now = patch_prompt
-        if attempt >= 2 and last_error_log:
-            diff_hint = f"\n\nПредыдущий diff, который НЕ прошёл проверку:\n```diff\n{last_diff_text[:6000]}\n```" if last_diff_text else ""
+        if working_tree_has_patch and last_error_log:
+            repair_files = _extract_error_file_paths(last_error_log, _current_modified_files() or chosen)
+            repair_ctx = _build_incremental_error_context(last_error_log, repair_files, max_per_file=18_000)
             sig_hint = extract_unresolved_symbol_signatures(last_error_log, max_total=3500)
             sig_block = (
                 f"\n\n=== РЕАЛЬНЫЕ СИГНАТУРЫ ИЗ КОДОВОЙ БАЗЫ (ИСПОЛЬЗУЙ ТОЛЬКО ИХ!) ===\n{sig_hint}"
                 if sig_hint else ""
             )
-            prompt_now += (
-                f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}{sig_block}\n"
-                f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
+            repair_allowed = "\n".join(f"- {p}" for p in repair_files)
+            prompt_now = (
+                f"ХИРУРГИЧЕСКИЙ РЕМОНТ ОШИБОК СБОРКИ (Issue #{issue_num}, попытка {attempt}/3):\n"
+                "Патч предыдущей попытки УЖЕ ПРИМЕНЁН на диске — НЕ переписывай всю задачу заново!\n"
+                "Выдай ТОЛЬКО минимальные search/replace правки для устранения ошибок компиляции/тестов ниже "
+                "(например, добавить недостающий `import`, дописать ветку `when`, исправить `@Composable` или тип).\n\n"
+                f"РАЗРЕШЁННЫЕ ФАЙЛЫ ДЛЯ РЕМОНТА:\n{repair_allowed}\n\n"
+                f"Текущее содержимое файлов с ошибками:\n{repair_ctx}{sig_block}\n\n"
+                f"Ошибка Gradle, которую нужно исправить:\n{last_error_log[-4000:]}"
             )
+            schema_now = copy.deepcopy(SCHEMA_PATCH)
+            schema_now["properties"]["edits"]["items"]["properties"]["path"]["enum"] = repair_files
+            log(f"[AI] Incremental repair mode on {len(repair_files)} file(s): {', '.join(repair_files)} (prompt_chars={len(prompt_now)})")
+        else:
+            prompt_now = patch_prompt
+            if attempt >= 2 and last_error_log:
+                diff_hint = f"\n\nПредыдущий diff, который НЕ прошёл проверку:\n```diff\n{last_diff_text[:6000]}\n```" if last_diff_text else ""
+                sig_hint = extract_unresolved_symbol_signatures(last_error_log, max_total=3500)
+                sig_block = (
+                    f"\n\n=== РЕАЛЬНЫЕ СИГНАТУРЫ ИЗ КОДОВОЙ БАЗЫ (ИСПОЛЬЗУЙ ТОЛЬКО ИХ!) ===\n{sig_hint}"
+                    if sig_hint else ""
+                )
+                prompt_now += (
+                    f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}{sig_block}\n"
+                    f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
+                )
+            schema_now = patch_schema
+
         plan = call_gemini_json(
             prompt_now,
             system_prompt,
             api_key,
-            schema=patch_schema,
+            schema=schema_now,
             timeout_sec=90,
             models=GEMINI_MODELS_CODE,
             thinking_budget=512,
         )
         can_fix = bool(plan.get("can_autofix", False))
         confidence = str(plan.get("confidence", "low")).lower()
-        root_cause = str(plan.get("root_cause_ru", "Не указана"))
-        fix_summary = str(plan.get("fix_summary_ru", "Точечное исправление"))
-        changelog = str(plan.get("changelog_ru", fix_summary))
+        report_plan = base_plan if (working_tree_has_patch and base_plan) else plan
+        root_cause = str(report_plan.get("root_cause_ru", "Не указана"))
+        fix_summary = str(report_plan.get("fix_summary_ru", "Точечное исправление"))
+        changelog = str(report_plan.get("changelog_ru", fix_summary))
 
         if not can_fix or confidence != "high":
+            if working_tree_has_patch and attempt < 3:
+                log(f"[AI] Attempt {attempt} repair declined ({can_fix}/{confidence}) — reverting to clean full retry")
+                revert_git_changes()
+                working_tree_has_patch = False
+                base_plan = {}
+                last_diff_text = ""
+                continue
             revert_git_changes()
             reason = plan.get("needs_human_reason") or f"Уверенность агента: {confidence}"
             md = (
@@ -1248,40 +1343,50 @@ def main():
             write_github_output({"outcome": "needs_human", "fix_summary_ru": fix_summary})
             return
 
-        revert_git_changes()
+        if not working_tree_has_patch:
+            revert_git_changes()
         edits_list = plan.get("edits") or []
         max_f = MAX_FILES_PER_FEATURE if agent_mode == "feature_implement" else MAX_FILES_PER_FIX
         max_l = MAX_CHANGED_LINES_FEATURE if agent_mode == "feature_implement" else MAX_CHANGED_LINES
         ok_apply, apply_msg, touched = apply_edits(edits_list, max_files=max_f, max_changed_lines=max_l)
-        log(f"[AI] Attempt {attempt} apply: {ok_apply} — {apply_msg}")
+        all_modified = _current_modified_files() or touched
+        log(f"[AI] Attempt {attempt} apply (incremental={working_tree_has_patch}): {ok_apply} — {apply_msg}")
         if not ok_apply:
+            if working_tree_has_patch:
+                revert_git_changes()
+                working_tree_has_patch = False
+                base_plan = {}
             last_diff_text = ""
             last_error_log = apply_msg
             continue
 
         if agent_mode != "feature_implement":
-            ok_iso, iso_msg = validate_device_isolation(plan, edits_list, touched, issue_meta)
+            ok_iso, iso_msg = validate_device_isolation(report_plan, edits_list, all_modified, issue_meta)
             log(f"[AI] Attempt {attempt} device isolation check: {ok_iso} — {iso_msg}")
             if not ok_iso:
                 last_diff_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
                 revert_git_changes()
+                working_tree_has_patch = False
+                base_plan = {}
                 last_error_log = iso_msg
                 continue
 
         diff_now_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
-        ok_sub, sub_msg = validate_patch_substance(agent_mode, edits_list, touched, diff_now_text)
+        ok_sub, sub_msg = validate_patch_substance(agent_mode, edits_list, all_modified, diff_now_text)
         log(f"[AI] Attempt {attempt} substance check: {ok_sub} — {sub_msg}")
         if not ok_sub:
             last_diff_text = diff_now_text
             revert_git_changes()
+            working_tree_has_patch = False
+            base_plan = {}
             last_error_log = sub_msg
             continue
 
         ok_build, build_tail = run_gradle_verify()
         log(f"[AI] Attempt {attempt} gradle verify: {ok_build}")
         if ok_build:
-            fix_scope_label = str(plan.get("fix_scope", "universal" if agent_mode == "feature_implement" else "device_specific"))
-            guard_desc = str(plan.get("target_device_guard_ru", device_desc))
+            fix_scope_label = str(report_plan.get("fix_scope", "universal" if agent_mode == "feature_implement" else "device_specific"))
+            guard_desc = str(report_plan.get("target_device_guard_ru", device_desc))
             if dry_run:
                 diff_stat_out = subprocess.run(["git", "diff", "--stat"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
                 diff_preview = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout[:7500]
@@ -1292,7 +1397,7 @@ def main():
                     f"- **Описание:** {root_cause}\n"
                     f"- **Что подготовлено:** {fix_summary}\n"
                     f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
-                    f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
+                    f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in all_modified)}\n"
                     f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `Substance & wiring` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅\n\n"
                     f"<details><summary>Статистика и фрагмент патча (откачен после dry-run)</summary>\n\n```text\n{diff_stat_out}\n```\n\n```diff\n{diff_preview}\n```\n</details>"
                 )
@@ -1317,7 +1422,7 @@ def main():
                 f"- **Описание:** {root_cause}\n"
                 f"- **Что сделано:** {fix_summary}\n"
                 f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
-                f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
+                f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in all_modified)}\n"
                 f"- **Проверки CI:** `DeviceQuirks isolation` ✅ · `Substance & wiring` ✅ · `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅"
             )
             write_report(md)
@@ -1329,13 +1434,16 @@ def main():
                 }
             )
             return
+        if not working_tree_has_patch:
+            base_plan = plan
+        working_tree_has_patch = True
         last_diff_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
         last_error_log = build_tail
 
     revert_git_changes()
     md = (
         f"### 🤖 Диагностика облачного ИИ-агента (Issue #{issue_num})\n\n"
-        f"- **Корневая причина:** {plan.get('root_cause_ru', 'См. логи ниже')}\n"
+        f"- **Корневая причина:** {(base_plan or plan).get('root_cause_ru', 'См. логи ниже')}\n"
         f"- **Статус:** Автопатч не прошёл сборку/тесты за 3 попытки — изменения безопасно отменены (`ai-needs-human`).\n\n"
         f"<details><summary>Последняя ошибка Gradle</summary>\n\n```text\n{last_error_log[-3000:]}\n```\n</details>"
     )
