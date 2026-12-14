@@ -778,24 +778,41 @@ def _log_gradle_failure(stage: str, tail: str):
     log(f"[AI] {stage} error tail:\n" + "\n".join(snippet))
 
 
-def run_gradle_verify() -> tuple[bool, str]:
-    log("[AI] Stage 1 Gradle: testDebugUnitTest compileReleaseKotlin...")
-    cmd1 = ["./gradlew", "testDebugUnitTest", "compileReleaseKotlin", "--console=plain"]
-    proc1 = subprocess.run(cmd1, cwd=ROOT, capture_output=True, text=True)
-    if proc1.returncode != 0:
-        combined1 = (proc1.stdout or "") + "\n" + (proc1.stderr or "")
-        tail1 = "\n".join(combined1.splitlines()[-120:])
-        _log_gradle_failure("Stage 1", tail1)
-        return False, tail1
+_TRANSIENT_GRADLE_MARKERS = (
+    "was not found in any of the following sources",
+    "Could not GET",
+    "Could not HEAD",
+    "Read timed out",
+    "Connection reset",
+    "UnknownHostException",
+    "Received status code 5",
+)
 
-    log("[AI] Stage 2 Gradle: lintVitalRelease assembleRelease...")
-    cmd2 = ["./gradlew", "lintVitalRelease", "assembleRelease", "--console=plain"]
-    proc2 = subprocess.run(cmd2, cwd=ROOT, capture_output=True, text=True)
-    combined2 = (proc2.stdout or "") + "\n" + (proc2.stderr or "")
-    tail2 = "\n".join(combined2.splitlines()[-120:])
-    if proc2.returncode != 0:
-        _log_gradle_failure("Stage 2", tail2)
-    return proc2.returncode == 0, tail2
+
+def _run_gradle_stage(stage: str, tasks: list[str]) -> tuple[bool, str]:
+    log(f"[AI] {stage} Gradle: {' '.join(tasks)}...")
+    cmd = ["./gradlew", *tasks, "--console=plain"]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    tail = "\n".join(combined.splitlines()[-120:])
+    if proc.returncode != 0 and any(marker in combined for marker in _TRANSIENT_GRADLE_MARKERS):
+        log(f"[AI] {stage} hit transient Gradle resolution/network error — retrying once with --refresh-dependencies --no-configuration-cache...")
+        time.sleep(5)
+        retry_cmd = ["./gradlew", *tasks, "--refresh-dependencies", "--no-configuration-cache", "--console=plain"]
+        proc = subprocess.run(retry_cmd, cwd=ROOT, capture_output=True, text=True)
+        combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        tail = "\n".join(combined.splitlines()[-120:])
+    if proc.returncode != 0:
+        _log_gradle_failure(stage, tail)
+        return False, tail
+    return True, tail
+
+
+def run_gradle_verify() -> tuple[bool, str]:
+    ok1, tail1 = _run_gradle_stage("Stage 1", ["testDebugUnitTest", "compileReleaseKotlin"])
+    if not ok1:
+        return False, tail1
+    return _run_gradle_stage("Stage 2", ["lintVitalRelease", "assembleRelease"])
 
 
 def write_github_output(values: dict[str, str]):
@@ -886,7 +903,7 @@ def main():
         (r"торсерв|torrserve|установ|источник|apk", ["TorrServe", "canRequestPackageInstalls", "REQUEST_INSTALL_PACKAGES", "ACTION_MANAGE_UNKNOWN_APP_SOURCES", "installApk"]),
         (r"микрофон|голос|voice|ассистент", ["SpeechRecognizer", "katniss", "KEYCODE_ASSIST", "startDirectSpeech", "stopDirectSpeech", "askAiAssistant"]),
         (r"пульт|кнопк|домой|home|remote|key\s?trace", ["onKeyEvent", "dispatchKeyEvent", "FLAG_REQUEST_FILTER_KEY_EVENTS", "KNOWN_STOCK_HOME_PACKAGES", "CustomButton"]),
-        (r"детск|kids|pin|пин|скры|приложен", ["ActiveOverlay", "LauncherUiState", "hiddenPackages", "SettingsOverlay", "AppCard"]),
+        (r"детск|kids|\bpin\b|пин-?код|родительск|скрыт\w*\s+прилож|скрыть\s+прилож", ["ActiveOverlay", "LauncherUiState", "hiddenPackages", "SettingsOverlay", "AppCard"]),
         (r"lampa|ламп|истори|полк|рекоменд|drawer", ["LampaRecommendations", "WatchHistory", "ShelvesDrawer", "MediaHistoryShelves", "syncLampaPreset"]),
     ]
     for pattern, extra_kws in domain_hints:
