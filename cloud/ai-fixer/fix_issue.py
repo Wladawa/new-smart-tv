@@ -407,7 +407,7 @@ def call_gemini_json(
                 err_body = e.read().decode("utf-8", errors="ignore")[:300]
                 last_err = f"{model} HTTP {e.code}: {err_body}"
                 log(f"[AI] Warning: {last_err}")
-                if e.code == 400 and "thinking" in err_body.lower() and "thinkingConfig" in cfg_now and retry == 0:
+                if e.code == 400 and "thinkingConfig" in cfg_now and retry == 0:
                     cfg_now = dict(cfg_now)
                     cfg_now.pop("thinkingConfig", None)
                     continue
@@ -663,7 +663,7 @@ def main():
         schema=SCHEMA_SELECT,
         timeout_sec=35,
         models=GEMINI_MODELS_FAST,
-        thinking_budget=0,
+        thinking_budget=None,
     )
     chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:max_select_files]
     search_keywords = [str(k) for k in (sel.get("search_keywords") or []) if str(k).strip()]
@@ -836,7 +836,7 @@ def main():
             schema=patch_schema,
             timeout_sec=75,
             models=GEMINI_MODELS_CODE,
-            thinking_budget=1024,
+            thinking_budget=512,
         )
         can_fix = bool(plan.get("can_autofix", False))
         confidence = str(plan.get("confidence", "low")).lower()
