@@ -2,7 +2,9 @@ package com.example.smarttvtuner
 
 import com.example.smarttvtuner.model.IptvChannel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IptvPlayerHelpersTest {
@@ -61,5 +63,25 @@ class IptvPlayerHelpersTest {
         assertEquals("Русский 5.1", IptvPlayerHelpers.formatTrackLabel("ru", null, 6, 1))
         assertEquals("Українська 2.0", IptvPlayerHelpers.formatTrackLabel("uk", "", 2, 1))
         assertEquals("Дорожка #2", IptvPlayerHelpers.formatTrackLabel("und", null, 0, 2))
+    }
+
+    @Test
+    fun computeReconnectBackoffMsHandlesAttemptLimitsAndLowRam() {
+        assertEquals(1000L, IptvPlayerHelpers.computeReconnectBackoffMs(0, false))
+        assertEquals(1500L, IptvPlayerHelpers.computeReconnectBackoffMs(-1, true))
+        assertEquals(1000L, IptvPlayerHelpers.computeReconnectBackoffMs(1, false))
+        assertEquals(2000L, IptvPlayerHelpers.computeReconnectBackoffMs(2, false))
+        assertEquals(4000L, IptvPlayerHelpers.computeReconnectBackoffMs(3, false))
+        assertEquals(1500L, IptvPlayerHelpers.computeReconnectBackoffMs(1, true))
+        assertEquals(3000L, IptvPlayerHelpers.computeReconnectBackoffMs(2, true))
+        assertEquals(15_000L, IptvPlayerHelpers.computeReconnectBackoffMs(10, false))
+    }
+
+    @Test
+    fun shouldResetAudioFocusOnChannelSwitchChecksQuirkAndConsecutiveErrors() {
+        assertTrue(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(true, 1))
+        assertTrue(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(true, 3))
+        assertFalse(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(false, 1))
+        assertFalse(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(true, 0))
     }
 }

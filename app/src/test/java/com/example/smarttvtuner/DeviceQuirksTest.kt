@@ -54,6 +54,20 @@ class DeviceQuirksTest {
             apiLevel = 31,
             osKind = TvOsKind.GOOGLE_TV
         )
+        val TCL_55C645 = DeviceIdentity(
+            manufacturer = "TCL",
+            model = "TCL 55C645",
+            device = "beyondtv",
+            apiLevel = 30,
+            osKind = TvOsKind.GOOGLE_TV
+        )
+        val TCL_ANDROID_TV_28 = DeviceIdentity(
+            manufacturer = "TCL",
+            model = "TCL 32F6",
+            device = "tcl_beyond",
+            apiLevel = 28,
+            osKind = TvOsKind.ANDROID_TV
+        )
     }
 
     @Test
@@ -128,6 +142,18 @@ class DeviceQuirksTest {
                 DeviceQuirks.resolve(other).bypassAccessibilityKeyFilterForRemote
             )
         }
+    }
+
+    @Test
+    fun tclGtvAudioFocusRecoveryQuirk_activatesOnlyOnTclGoogleTvApi30Plus() {
+        assertTrue(DeviceQuirks.resolve(TCL_55C645).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(TCL_ANDROID_TV_28).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_4).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_3).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).recoverAudioFocusAndBackoffInIptv)
+        assertFalse(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).recoverAudioFocusAndBackoffInIptv)
     }
 
     @Test

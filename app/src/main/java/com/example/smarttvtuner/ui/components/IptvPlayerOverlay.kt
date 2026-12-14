@@ -150,6 +150,7 @@ fun IptvPlayerOverlay(
     var aspectMode by remember { mutableStateOf(IptvAspectMode.FIT) }
     var audioTracks by remember { mutableStateOf<List<IptvTrackOption>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<IptvTrackOption>>(emptyList()) }
+    val quirkProfile = remember(context) { com.example.smarttvtuner.DeviceQuirks.resolve(context) }
 
     var isBuffering by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -358,10 +359,16 @@ fun IptvPlayerOverlay(
         }
     }
 
-    // Умное автопереподключение при кратковременном обрыве Wi-Fi (2.5с -> 4.5с -> 7.0с)
+    // Умное автопереподключение при кратковременном обрыве Wi-Fi
     LaunchedEffect(isAutoReconnecting, autoReconnectAttempt) {
         if (isAutoReconnecting && autoReconnectAttempt in 1..3) {
-            delay(IptvPlayerHelpers.reconnectDelayMs(autoReconnectAttempt))
+            val isLowRam = com.example.smarttvtuner.TvPlatformDetector.detect(context.applicationContext).tuning.tier == com.example.smarttvtuner.HardwareTier.LOW_RAM
+            val delayMs = if (quirkProfile.recoverAudioFocusAndBackoffInIptv) {
+                IptvPlayerHelpers.computeReconnectBackoffMs(autoReconnectAttempt, isLowRam)
+            } else {
+                IptvPlayerHelpers.reconnectDelayMs(autoReconnectAttempt)
+            }
+            delay(delayMs)
             if (isAutoReconnecting) {
                 retryTick++
             }
@@ -444,6 +451,26 @@ fun IptvPlayerOverlay(
     LaunchedEffect(currentChannel?.streamUrl, retryTick) {
         val channel = currentChannel ?: return@LaunchedEffect
         playbackError = null
+        if (IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(quirkProfile.recoverAudioFocusAndBackoffInIptv, autoReconnectAttempt)) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build()
+                        )
+                        .build()
+                    am.requestAudioFocus(req)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                }
+                com.example.smarttvtuner.DiagnosticsReporter.breadcrumb("IPTV", "Re-requested AUDIOFOCUS_GAIN for TCL quirk")
+            }
+        }
         if (!isAutoReconnecting) {
             videoQualityTag = ""
             afrBadgeTag = ""

@@ -95,7 +95,8 @@ data class DeviceQuirkProfile(
     val interceptBrandedGlobalKeyApps: Boolean = false,
     val disableAutoPowerOffOnTvPanel: Boolean = false,
     val preferIntentSpeechOnHyperOsTv: Boolean = false,
-    val bypassAccessibilityKeyFilterForRemote: Boolean = false
+    val bypassAccessibilityKeyFilterForRemote: Boolean = false,
+    val recoverAudioFocusAndBackoffInIptv: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -108,6 +109,7 @@ object DeviceQuirks {
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
     const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
+    const val QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY = "tcl_gtv_iptv_audio_focus_recovery"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -187,6 +189,13 @@ object DeviceQuirks {
                 DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MIBOX3", maxApi = 29),
                 DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "once", maxApi = 29)
             )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY,
+            description = "TCL Google TV (API 30+): восстановление AudioFocus и экспоненциальная пауза в IPTV после сетевой ошибки",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "TCL", osKind = TvOsKind.GOOGLE_TV, minApi = 30)
+            )
         )
     )
 
@@ -204,7 +213,8 @@ object DeviceQuirks {
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
             disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
             preferIntentSpeechOnHyperOsTv = false,
-            bypassAccessibilityKeyFilterForRemote = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH in active
+            bypassAccessibilityKeyFilterForRemote = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH in active,
+            recoverAudioFocusAndBackoffInIptv = QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY in active
         )
     }
 

@@ -74,6 +74,23 @@ object IptvPlayerHelpers {
     }
 
     /**
+     * Экспоненциальная задержка переподключения с ограничением в 15_000L мс.
+     */
+    fun computeReconnectBackoffMs(attempt: Int, isLowRam: Boolean): Long {
+        val base = if (isLowRam) 1500L else 1000L
+        if (attempt <= 0) return base
+        val factor = 1L shl (attempt - 1).coerceAtMost(30)
+        return (base * factor).coerceAtMost(15_000L)
+    }
+
+    /**
+     * Проверяет сброс/восстановление AudioFocus при переключении или ошибках канала.
+     */
+    fun shouldResetAudioFocusOnChannelSwitch(quirkActive: Boolean, consecutiveErrors: Int): Boolean {
+        return quirkActive && consecutiveErrors >= 1
+    }
+
+    /**
      * Вычисляет задержку автопереподключения ExoPlayer (2.5с -> 4.5с -> 7.0с) при кратковременном обрыве Wi-Fi.
      */
     fun reconnectDelayMs(attemptNumber: Int): Long {

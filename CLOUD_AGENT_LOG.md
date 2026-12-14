@@ -5,3 +5,9 @@
 ## v1.8.2 (code 17) — Issue #4 (2026-12-12 10:24 UTC)
 - **Тип:** `autofix_ready` (первый полностью автономный OTA-релиз облачного агента)
 - **Описание:** По жалобе с `Xiaomi TV Stick 4K (MiTV-AYFR0 / soul)` агент добавил изолированный квирк `QUIRK_XIAOMI_STICK_4K_IDLE_SLEEP` (учтено при доработке предохранителя против placebo-квирков в `fix_issue.py` и заменено полноценным фиксом фонового таймера сна `onLauncherPaused()` + `QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER` в `v1.8.3`–`v1.8.4`).
+## v1.8.6 (code 21) — Issue #9 (2026-12-14 21:53 UTC)
+- **Тип:** autofix_ready
+- **Описание:** Добавлен квирк QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY для TCL Google TV (API 30+), методы экспоненциального
+- **Release Notes:** - DeviceQuirks.kt: добавлен квирк QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY под TCL Google TV API 30+ - DeviceQuirksTest.kt: тест на проверку срабатывания квирка только на TCL 55C645 и неактивности на других устройствах - IptvPlayerHelpers.kt: добавлены computeReconnectBackoffMs и shouldResetAudioFoc
+- **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt,app/src/main/java/com/example/smarttvtuner/IptvPlayerHelpers.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/main/java/com/example/smarttvtuner/ui/components/IptvPlayerOverlay.kt,app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt,app/src/test/java/com/example/smarttvtuner/IptvPlayerHelpersTest.kt,
+
