@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,11 +36,20 @@ FORBIDDEN_EXACT = {
     "app/src/main/res/xml/voice_service_config.xml",
     "app/build.gradle.kts",
 }
-GEMINI_MODELS = ["gemini-2.5-pro", "gemini-flash-latest", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+]
 MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
 MAX_FILES_PER_FEATURE = 6
 MAX_CHANGED_LINES_FEATURE = 450
+MAX_CHARS_PER_FILE = 180_000
+MAX_TOTAL_CONTEXT_CHARS = 480_000
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 HARDWARE_SENSITIVE_FILES = {
@@ -48,6 +58,74 @@ HARDWARE_SENSITIVE_FILES = {
     "app/src/main/java/com/example/smarttvtuner/AdbManager.kt",
     "app/src/main/java/com/example/smarttvtuner/AfrManager.kt",
     "app/src/main/java/com/example/smarttvtuner/ui/components/IptvPlayerOverlay.kt",
+}
+
+SCHEMA_SELECT = {
+    "type": "OBJECT",
+    "properties": {
+        "files": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "initial_hypothesis_ru": {"type": "STRING"},
+    },
+    "required": ["files", "initial_hypothesis_ru"],
+}
+
+SCHEMA_PROPOSAL = {
+    "type": "OBJECT",
+    "properties": {
+        "feasibility": {"type": "STRING", "enum": ["ready", "needs_clarification", "unsafe"]},
+        "title_ru": {"type": "STRING"},
+        "summary_ru": {"type": "STRING"},
+        "ux_tv_plan_ru": {"type": "STRING"},
+        "files_plan": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "risks_ru": {"type": "STRING"},
+        "recommended_scope": {"type": "STRING", "enum": ["universal", "device_specific"]},
+    },
+    "required": [
+        "feasibility",
+        "title_ru",
+        "summary_ru",
+        "ux_tv_plan_ru",
+        "files_plan",
+        "risks_ru",
+        "recommended_scope",
+    ],
+}
+
+SCHEMA_PATCH = {
+    "type": "OBJECT",
+    "properties": {
+        "can_autofix": {"type": "BOOLEAN"},
+        "confidence": {"type": "STRING", "enum": ["high", "medium", "low"]},
+        "fix_scope": {"type": "STRING", "enum": ["device_specific", "universal"]},
+        "target_device_guard_ru": {"type": "STRING"},
+        "root_cause_ru": {"type": "STRING"},
+        "fix_summary_ru": {"type": "STRING"},
+        "changelog_ru": {"type": "STRING"},
+        "needs_human_reason": {"type": "STRING"},
+        "edits": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "path": {"type": "STRING"},
+                    "search": {"type": "STRING"},
+                    "replace": {"type": "STRING"},
+                },
+                "required": ["path", "search", "replace"],
+            },
+        },
+    },
+    "required": [
+        "can_autofix",
+        "confidence",
+        "fix_scope",
+        "target_device_guard_ru",
+        "root_cause_ru",
+        "fix_summary_ru",
+        "changelog_ru",
+        "needs_human_reason",
+        "edits",
+    ],
 }
 
 
@@ -153,45 +231,88 @@ def list_kotlin_files() -> list[str]:
     return files
 
 
-def call_gemini(prompt: str, system_instruction: str, api_key: str) -> str:
-    last_err = ""
-    for model in GEMINI_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-        payload = {
-            "systemInstruction": {"parts": [{"text": system_instruction}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.15,
-                "responseMimeType": "application/json",
-            },
-        }
-        data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-            candidates = body.get("candidates") or []
-            if candidates:
-                parts = candidates[0].get("content", {}).get("parts", [])
-                text = "".join(p.get("text", "") for p in parts).strip()
-                if text:
-                    print(f"[AI] Used model {model}, response len={len(text)}")
-                    return text
-        except urllib.error.HTTPError as e:
-            last_err = f"{model} HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:400]}"
-            print(f"[AI] Warning: {last_err}")
-        except Exception as e:
-            last_err = f"{model} error: {e}"
-            print(f"[AI] Warning: {last_err}")
-    raise RuntimeError(f"All Gemini models failed: {last_err}")
-
-
 def extract_json(raw: str) -> dict:
     raw = raw.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
         raw = re.sub(r"\s*```$", "", raw)
-    return json.loads(raw)
+    try:
+        obj = json.loads(raw, strict=False)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+    first_brace = raw.find("{")
+    last_brace = raw.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        candidate = raw[first_brace : last_brace + 1]
+        obj = json.loads(candidate, strict=False)
+        if isinstance(obj, dict):
+            return obj
+    raise ValueError("JSON root object not found or invalid")
+
+
+def call_gemini_json(
+    prompt: str,
+    system_instruction: str,
+    api_key: str,
+    schema: dict | None = None,
+    timeout_sec: int = 180,
+) -> dict:
+    last_err = ""
+    gen_cfg: dict = {
+        "temperature": 0.15,
+        "maxOutputTokens": 32768,
+        "responseMimeType": "application/json",
+    }
+    if schema is not None:
+        gen_cfg["responseSchema"] = schema
+
+    for model in GEMINI_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg,
+        }
+        data = json.dumps(payload).encode("utf-8")
+        for retry in range(2):
+            req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                candidates = body.get("candidates") or []
+                if not candidates:
+                    last_err = f"{model}: empty candidates"
+                    print(f"[AI] Warning: {last_err}")
+                    break
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if not text:
+                    last_err = f"{model}: empty response text"
+                    print(f"[AI] Warning: {last_err}")
+                    break
+                try:
+                    parsed = extract_json(text)
+                    print(f"[AI] Used model {model}, response len={len(text)}")
+                    return parsed
+                except Exception as je:
+                    last_err = f"{model} JSON parse error: {je}"
+                    print(f"[AI] Warning: {last_err} (preview={text[:200]!r})")
+                    break
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="ignore")[:400]
+                last_err = f"{model} HTTP {e.code}: {err_body}"
+                print(f"[AI] Warning: {last_err}")
+                if e.code in (429, 503) and retry == 0:
+                    time.sleep(4)
+                    continue
+                break
+            except Exception as e:
+                last_err = f"{model} error: {e}"
+                print(f"[AI] Warning: {last_err}")
+                break
+    raise RuntimeError(f"All Gemini models failed: {last_err}")
 
 
 def is_safe_path(rel_path: str) -> bool:
@@ -199,6 +320,65 @@ def is_safe_path(rel_path: str) -> bool:
     if ".." in norm or norm in FORBIDDEN_EXACT:
         return False
     return norm.endswith(".kt") and any(norm.startswith(pref) for pref in ALLOWED_PREFIXES)
+
+
+def _reindent_replacement(replace_text: str, file_line: str, search_first_line: str) -> str:
+    file_ws = file_line[: len(file_line) - len(file_line.lstrip(" \t"))]
+    search_ws = search_first_line[: len(search_first_line) - len(search_first_line.lstrip(" \t"))]
+    if file_ws == search_ws:
+        return replace_text
+    lines = replace_text.splitlines(keepends=True)
+    out = []
+    if len(file_ws) >= len(search_ws) and file_ws.endswith(search_ws):
+        extra = file_ws[: len(file_ws) - len(search_ws)]
+        for ln in lines:
+            out.append((extra + ln) if ln.strip() else ln)
+    elif len(search_ws) > len(file_ws) and search_ws.endswith(file_ws):
+        cut = len(search_ws) - len(file_ws)
+        for ln in lines:
+            if ln.strip() and len(ln) - len(ln.lstrip(" \t")) >= cut:
+                out.append(ln[cut:])
+            else:
+                out.append(ln)
+    else:
+        return replace_text
+    return "".join(out)
+
+
+def _fuzzy_line_block_replace(content: str, search: str, replace: str, rel: str) -> tuple[bool, str, str]:
+    s_non_empty = [ln.strip() for ln in search.splitlines() if ln.strip()]
+    if not s_non_empty:
+        return False, content, f"Пустой фрагмент search для {rel}"
+
+    file_lines = content.splitlines(keepends=True)
+    non_empty_indices = [(idx, ln.strip()) for idx, ln in enumerate(file_lines) if ln.strip()]
+    win = len(s_non_empty)
+    matches = []
+    for pos in range(0, len(non_empty_indices) - win + 1):
+        chunk = non_empty_indices[pos : pos + win]
+        if [item[1] for item in chunk] == s_non_empty:
+            matches.append((chunk[0][0], chunk[-1][0]))
+
+    if len(matches) == 1:
+        start_idx, end_idx = matches[0]
+        first_s_raw = next(ln for ln in search.splitlines() if ln.strip())
+        adjusted = _reindent_replacement(replace, file_lines[start_idx], first_s_raw)
+        if file_lines[end_idx].endswith("\n") and adjusted and not adjusted.endswith(("\n", "\r")):
+            adjusted += "\n"
+        new_content = "".join(file_lines[:start_idx]) + adjusted + "".join(file_lines[end_idx + 1 :])
+        return True, new_content, f"[AI] Fuzzy line-indent match succeeded in {rel} (lines {start_idx + 1}-{end_idx + 1})"
+
+    if len(matches) > 1:
+        return False, content, f"Фрагмент search неоднозначен при нечётком поиске ({len(matches)} совпадений) в {rel}"
+
+    anchor = max(s_non_empty, key=len)[:48]
+    hint_lines = [
+        f"L{idx + 1}: {ln.strip()[:120]}"
+        for idx, ln in enumerate(file_lines)
+        if anchor and anchor[:24] in ln
+    ][:4]
+    hint_suffix = f" Возможные строки: {'; '.join(hint_lines)}" if hint_lines else f" Всего строк в файле: {len(file_lines)}."
+    return False, content, f"Фрагмент search не найден в {rel}.{hint_suffix}"
 
 
 def apply_edits(
@@ -228,11 +408,19 @@ def apply_edits(
         if not fpath.exists():
             return False, f"Файл не найден: {rel}", []
         content = fpath.read_text(encoding="utf-8")
-        if not search or search not in content:
-            return False, f"Фрагмент search не найден в {rel}", []
-        if content.count(search) > 1:
-            return False, f"Фрагмент search неоднозначен в {rel}", []
-        fpath.write_text(content.replace(search, replace, 1), encoding="utf-8")
+        if not search:
+            return False, f"Пустой фрагмент search в {rel}", []
+        exact_count = content.count(search)
+        if exact_count == 1:
+            fpath.write_text(content.replace(search, replace, 1), encoding="utf-8")
+        elif exact_count > 1:
+            return False, f"Фрагмент search неоднозначен ({exact_count} совпадений) в {rel}", []
+        else:
+            ok_fuzzy, new_content, fuzzy_msg = _fuzzy_line_block_replace(content, search, replace, rel)
+            if not ok_fuzzy:
+                return False, fuzzy_msg, []
+            print(fuzzy_msg)
+            fpath.write_text(new_content, encoding="utf-8")
 
     # Проверяем объём diff
     diff_stat = subprocess.run(["git", "diff", "--numstat"], cwd=ROOT, capture_output=True, text=True)
@@ -283,7 +471,8 @@ def main():
     issue_body = os.environ.get("ISSUE_BODY", "")
     agent_mode = os.environ.get("AGENT_MODE", "bug_fix").strip().lower()
     owner_comment = os.environ.get("OWNER_COMMENT", "").strip()
-    print(f"[AI] Starting mode={agent_mode} for Issue #{issue_num}")
+    dry_run = os.environ.get("DRY_RUN", "false").strip().lower() == "true"
+    print(f"[AI] Starting mode={agent_mode} dry_run={dry_run} for Issue #{issue_num}")
 
     if not api_key:
         write_report("⚠️ Секрет `GEMINI_API_KEY` не задан в GitHub Actions — облачный ИИ-агент не запущен.")
@@ -308,24 +497,26 @@ def main():
         "(кнопки пульта, микрофон, громкость IPTV/CEC, перехват Home, установка APK, OEM-особенности), "
         "исправление ДОЛЖНО касаться ТОЛЬКО этого устройства через DeviceQuirks.kt (DeviceMatcher) и НЕ менять "
         "поведение на других исправных устройствах! "
-        "Отвечай строго валидным JSON без markdown-обёртки.\n\n"
+        "Отвечай строго валидным JSON по заданной схеме.\n\n"
         f"=== AGENTS.md ===\n{agents_md[:9500]}"
     )
 
     # Шаг 1: выбор релевантных файлов
+    max_select_files = MAX_FILES_PER_FEATURE if agent_mode in ("feature_proposal", "feature_implement") else MAX_FILES_PER_FIX
     select_prompt = (
-        f"Проанализируй отчёт о неисправности #{issue_num}:\n"
+        f"Проанализируй обращение #{issue_num} (режим: {agent_mode}):\n"
         f"Целевое устройство из отчёта: {device_desc}\n"
         f"Заголовок: {issue_title}\n\n{issue_body[:8000]}\n\n"
         f"Список Kotlin-файлов проекта:\n" + "\n".join(all_kt) + "\n\n"
-        'Верни JSON: {"files": ["app/src/...kt"], "initial_hypothesis_ru": "краткая гипотеза"}'
-        " (максимум 5 целевых файлов; DeviceQuirks.kt и DeviceQuirksTest.kt будут подключены автоматически)."
+        f'Верни JSON: {{"files": ["app/src/...kt"], "initial_hypothesis_ru": "краткая гипотеза"}}'
+        f" (максимум {max_select_files} целевых файлов)."
     )
-    sel = extract_json(call_gemini(select_prompt, system_prompt, api_key))
-    chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:5]
-    for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
-        if (ROOT / extra_path).exists() and extra_path not in chosen:
-            chosen.append(extra_path)
+    sel = call_gemini_json(select_prompt, system_prompt, api_key, schema=SCHEMA_SELECT, timeout_sec=90)
+    chosen = [f for f in (sel.get("files") or []) if is_safe_path(f) and (ROOT / f).exists()][:max_select_files]
+    if agent_mode == "bug_fix":
+        for extra_path in (DEVICE_QUIRKS_PATH, DEVICE_QUIRKS_TEST_PATH):
+            if (ROOT / extra_path).exists() and extra_path not in chosen:
+                chosen.append(extra_path)
 
     if not chosen:
         md = (
@@ -337,14 +528,20 @@ def main():
         write_github_output({"outcome": "needs_human", "fix_summary_ru": "Требуется анализ человеком"})
         return
 
-    # Собираем содержимое выбранных файлов (ограничиваем размер для стабильности контекста)
+    # Собираем содержимое выбранных файлов с увеличенным бюджетом контекста (до 180K/файл, 480K суммарно)
     files_blob = []
+    total_ctx_chars = 0
     for rel in chosen:
+        if total_ctx_chars >= MAX_TOTAL_CONTEXT_CHARS:
+            break
         txt = (ROOT / rel).read_text(encoding="utf-8")
-        if len(txt) > 28_000:
-            txt = txt[:28_000] + "\n// ...[truncated]"
+        allowed_here = min(MAX_CHARS_PER_FILE, MAX_TOTAL_CONTEXT_CHARS - total_ctx_chars)
+        if len(txt) > allowed_here:
+            txt = txt[:allowed_here] + "\n// ...[truncated]"
+        total_ctx_chars += len(txt)
         files_blob.append(f"=== FILE: {rel} ===\n{txt}")
     context_code = "\n\n".join(files_blob)
+    print(f"[AI] Context files ({len(files_blob)}/{len(chosen)}): {', '.join(chosen)} ({total_ctx_chars} chars)")
 
     # ==================== РЕЖИМ 1: ПРЕДЛОЖЕНИЕ (ТЗ) НА УТВЕРЖДЕНИЕ ВЛАДЕЛЬЦУ ====================
     if agent_mode == "feature_proposal":
@@ -356,18 +553,9 @@ def main():
             "понятное техническое предложение (ТЗ) для владельца проекта перед утверждением.\n"
             "Оцени: реально ли реализовать эту идею в рамках Kotlin/Compose TV (до 6 файлов) без нарушения "
             "критических правил AGENTS.md (D-Pad фокус, 2 ГБ ОЗУ, Google TV Accessibility, изоляция по устройствам).\n"
-            "Верни строго JSON:\n"
-            "{\n"
-            '  "feasibility": "ready"|"needs_clarification"|"unsafe",\n'
-            '  "title_ru": "Короткое название функции",\n'
-            '  "summary_ru": "Суть пожелания простыми словами (1–2 предложения)",\n'
-            '  "ux_tv_plan_ru": "Как функция будет работать на экране ТВ с пульта D-Pad",\n'
-            '  "files_plan": ["app/src/...kt"],\n'
-            '  "risks_ru": "Оценка рисков и совместимости со всеми устройствами (1–2 предложения)",\n'
-            '  "recommended_scope": "universal"|"device_specific"\n'
-            "}"
+            "Верни строго JSON по схеме: feasibility, title_ru, summary_ru, ux_tv_plan_ru, files_plan, risks_ru, recommended_scope."
         )
-        prop = extract_json(call_gemini(proposal_prompt, system_prompt, api_key))
+        prop = call_gemini_json(proposal_prompt, system_prompt, api_key, schema=SCHEMA_PROPOSAL, timeout_sec=120)
         feasibility = str(prop.get("feasibility", "ready"))
         files_plan = prop.get("files_plan") or chosen
         files_md = ", ".join(f"`{f}`" for f in files_plan[:6])
@@ -408,19 +596,9 @@ def main():
             "3) НЕ меняй защищённые файлы (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
             "4) Если пожелание касается специфики одного устройства — изолируй через DeviceQuirks.kt + DeviceQuirksTest.kt.\n"
             "5) По возможности добавь JVM unit-тест в app/src/test/ для новой логики.\n"
+            "6) В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше (с точным отступом).\n"
             "Допустимо изменить до 6 файлов и до 450 строк. Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
-            "Верни строго JSON:\n"
-            "{\n"
-            '  "can_autofix": true/false,\n'
-            '  "confidence": "high"|"medium"|"low",\n'
-            '  "fix_scope": "universal"|"device_specific",\n'
-            '  "target_device_guard_ru": "Область действия новой функции (например: Все устройства New Smart)",\n'
-            '  "root_cause_ru": "Краткое описание реализованной идеи на русском",\n'
-            '  "fix_summary_ru": "Короткое описание фичи (1 строка для коммита)",\n'
-            '  "changelog_ru": "Пункт для Release Notes на русском",\n'
-            '  "needs_human_reason": "Если can_autofix=false — почему нужен человек",\n'
-            '  "edits": [{"path": "app/src/...", "search": "точный существующий фрагмент", "replace": "новый фрагмент"}]\n'
-            "}"
+            "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
         )
     else:
         patch_prompt = (
@@ -439,36 +617,28 @@ def main():
             "- Поставь `fix_scope: \"device_specific\"`, зарегистрируй правило с точным `DeviceMatcher` под устройство из отчёта "
             f"({device_desc}) в `DeviceQuirks.kt`, оберни правку в проверку `DeviceQuirks.isQuirkActive(context, ...)` "
             "и ДОБАВЬ юнит-тест в `DeviceQuirksTest.kt`, доказывающий, что квирк включается на этом устройстве и ВЫКЛЮЧЕН на остальных эталонных устройствах.\n"
-            "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n\n"
+            "- Ставь `fix_scope: \"universal\"` ТОЛЬКО для бесспорного универсального бага кода (например, NullPointerException, битый URL, ошибка парсинга).\n"
+            "- В каждом edit поле `search` должно быть точным, минимальным и уникальным фрагментом из файла выше.\n\n"
             "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
             "ставь can_autofix=true и confidence='high'.\n"
             "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
             "либо если фикс требует изменения защищённых файлов (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
-            "Верни строго JSON:\n"
-            "{\n"
-            '  "can_autofix": true/false,\n'
-            '  "confidence": "high"|"medium"|"low",\n'
-            '  "fix_scope": "device_specific"|"universal",\n'
-            '  "target_device_guard_ru": "На каких устройствах сработает правка (например: только Xiaomi MIBOX4 / API 28)",\n'
-            '  "root_cause_ru": "Подробное объяснение причины на русском",\n'
-            '  "fix_summary_ru": "Короткое описание фикса (1 строка для коммита)",\n'
-            '  "changelog_ru": "Пункт для Release Notes на русском",\n'
-            '  "needs_human_reason": "Если can_autofix=false — почему нужен человек",\n'
-            '  "edits": [{"path": "app/src/...", "search": "точный существующий фрагмент", "replace": "новый фрагмент"}]\n'
-            "}"
+            "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
         )
 
     last_error_log = ""
+    last_diff_text = ""
     plan = {}
 
-    for attempt in range(1, 3):
+    for attempt in range(1, 4):
         prompt_now = patch_prompt
-        if attempt == 2 and last_error_log:
+        if attempt >= 2 and last_error_log:
+            diff_hint = f"\n\nПредыдущий diff, который НЕ прошёл проверку:\n```diff\n{last_diff_text[:6000]}\n```" if last_diff_text else ""
             prompt_now += (
-                "\n\nПРЕДЫДУЩАЯ ПОПЫТКА НЕ ПРОШЛА СБОРКУ/ТЕСТЫ. Исправь патч с учётом ошибки:\n"
-                f"{last_error_log[-4000:]}"
+                f"\n\nПОПЫТКА {attempt - 1} НЕ ПРОШЛА ПРОВЕРКУ.{diff_hint}\n"
+                f"Ошибка, которую нужно исправить:\n{last_error_log[-4000:]}"
             )
-        plan = extract_json(call_gemini(prompt_now, system_prompt, api_key))
+        plan = call_gemini_json(prompt_now, system_prompt, api_key, schema=SCHEMA_PATCH, timeout_sec=180)
         can_fix = bool(plan.get("can_autofix", False))
         confidence = str(plan.get("confidence", "low")).lower()
         root_cause = str(plan.get("root_cause_ru", "Не указана"))
@@ -496,6 +666,7 @@ def main():
         ok_apply, apply_msg, touched = apply_edits(edits_list, max_files=max_f, max_changed_lines=max_l)
         print(f"[AI] Attempt {attempt} apply: {ok_apply} — {apply_msg}")
         if not ok_apply:
+            last_diff_text = ""
             last_error_log = apply_msg
             continue
 
@@ -503,6 +674,7 @@ def main():
             ok_iso, iso_msg = validate_device_isolation(plan, edits_list, touched, issue_meta)
             print(f"[AI] Attempt {attempt} device isolation check: {ok_iso} — {iso_msg}")
             if not ok_iso:
+                last_diff_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
                 revert_git_changes()
                 last_error_log = iso_msg
                 continue
@@ -512,6 +684,30 @@ def main():
         if ok_build:
             fix_scope_label = str(plan.get("fix_scope", "universal" if agent_mode == "feature_implement" else "device_specific"))
             guard_desc = str(plan.get("target_device_guard_ru", device_desc))
+            if dry_run:
+                diff_stat_out = subprocess.run(["git", "diff", "--stat"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+                diff_preview = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout[:4000]
+                revert_git_changes()
+                md = (
+                    f"### 🧪 [DRY-RUN ТЕСТ ПРОЙДЕН] Облачный ИИ-агент (Issue #{issue_num}, попытка {attempt}/3)\n\n"
+                    f"- **Режим:** `{agent_mode}` (без коммита, без бампа версии, без релиза OTA)\n"
+                    f"- **Описание:** {root_cause}\n"
+                    f"- **Что подготовлено:** {fix_summary}\n"
+                    f"- **Область действия (`{fix_scope_label}`):** {guard_desc}\n"
+                    f"- **Изменённые файлы:** {', '.join(f'`{t}`' for t in touched)}\n"
+                    f"- **Проверки CI:** `testDebugUnitTest` ✅ · `lintVitalRelease` ✅ · `assembleRelease` ✅\n\n"
+                    f"<details><summary>Статистика и фрагмент патча (откачен после dry-run)</summary>\n\n```text\n{diff_stat_out}\n```\n\n```diff\n{diff_preview}\n```\n</details>"
+                )
+                write_report(md)
+                write_github_output(
+                    {
+                        "outcome": "dry_run_passed",
+                        "fix_summary_ru": fix_summary[:110],
+                        "changelog_ru": changelog[:300],
+                    }
+                )
+                return
+
             header_title = (
                 f"### 🚀 Реализация утверждённого пожелания (Issue #{issue_num})"
                 if agent_mode == "feature_implement"
@@ -535,13 +731,14 @@ def main():
                 }
             )
             return
+        last_diff_text = subprocess.run(["git", "diff"], cwd=ROOT, capture_output=True, text=True).stdout
         last_error_log = build_tail
 
     revert_git_changes()
     md = (
         f"### 🤖 Диагностика облачного ИИ-агента (Issue #{issue_num})\n\n"
         f"- **Корневая причина:** {plan.get('root_cause_ru', 'См. логи ниже')}\n"
-        f"- **Статус:** Автопатч не прошёл сборку/тесты за 2 попытки — изменения безопасно отменены (`ai-needs-human`).\n\n"
+        f"- **Статус:** Автопатч не прошёл сборку/тесты за 3 попытки — изменения безопасно отменены (`ai-needs-human`).\n\n"
         f"<details><summary>Последняя ошибка Gradle</summary>\n\n```text\n{last_error_log[-3000:]}\n```\n</details>"
     )
     write_report(md)
