@@ -1559,6 +1559,7 @@ private fun formatSleepDate(): String {
     return raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase(ruLocale) else it.toString() }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun HourlyWeatherOverlay(
     city: String,
@@ -1566,43 +1567,102 @@ private fun HourlyWeatherOverlay(
     onOpenCityPicker: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(50)
-        runCatching { firstFocus.requestFocus() }
+    val firstCardFocus = remember { FocusRequester() }
+    val cityButtonFocus = remember { FocusRequester() }
+    val cardShape = RoundedCornerShape(14.dp)
+
+    LaunchedEffect(hourly.isNotEmpty()) {
+        delay(60)
+        runCatching {
+            if (hourly.isNotEmpty()) firstCardFocus.requestFocus() else cityButtonFocus.requestFocus()
+        }
     }
 
     GlassPanelContainer(
-        title = "Прогноз по часам",
-        subtitle = city,
-        maxWidthDp = 580
+        title = "Прогноз погоды на 12 часов",
+        subtitle = "$city · Нажимайте ◀ ▶ на пульте для прокрутки",
+        maxWidthDp = 760
     ) {
         if (hourly.isEmpty()) {
             Text(
-                "Загрузка прогноза...",
-                color = Color.Gray,
-                modifier = Modifier.padding(20.dp)
+                text = "Загрузка почасового прогноза...",
+                color = GlassColors.TextSecondary,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp)
             )
         } else {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth().focusRequester(firstFocus).focusable()
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                items(hourly) { item ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(item.timeLabel, color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        WeatherVectorIcon(conditionTag = item.conditionTag, modifier = Modifier.size(36.dp))
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(item.temp, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                itemsIndexed(
+                    items = hourly,
+                    key = { idx, item -> if (item.epochSec > 0L) item.epochSec else "${item.timeLabel}_$idx" },
+                    contentType = { _, _ -> "hourly_weather_card" }
+                ) { idx, item ->
+                    Surface(
+                        onClick = {},
+                        modifier = Modifier
+                            .width(92.dp)
+                            .then(if (idx == 0) Modifier.focusRequester(firstCardFocus) else Modifier),
+                        shape = ClickableSurfaceDefaults.shape(cardShape),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color(0x401E293B),
+                            focusedContainerColor = GlassColors.ChipFocused,
+                            pressedContainerColor = GlassColors.ChipFocused,
+                            contentColor = Color.White,
+                            focusedContentColor = Color.White
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = cardShape),
+                            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = cardShape)
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                text = item.timeLabel,
+                                color = GlassColors.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            WeatherVectorIcon(conditionTag = item.conditionTag, modifier = Modifier.size(36.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = item.temp,
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val pop = item.precipitationProb
+                            if (pop != null && pop >= 20) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "💧 $pop%",
+                                    color = Color(0xFF7DD3FC),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            GlassActionButton(text = "ИЗМЕНИТЬ ГОРОД", onClick = onOpenCityPicker)
+            GlassActionButton(
+                text = "ИЗМЕНИТЬ ГОРОД",
+                onClick = onOpenCityPicker,
+                modifier = Modifier.focusRequester(cityButtonFocus)
+            )
             Spacer(modifier = Modifier.width(8.dp))
             GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
         }

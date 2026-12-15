@@ -1,6 +1,7 @@
 ﻿package com.example.smarttvtuner
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -9,21 +10,28 @@ import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
 
+@Immutable
+data class HourlyWeatherEntry(
+    val timeLabel: String,
+    val temp: String,
+    val icon: String,
+    val conditionTag: String,
+    val epochSec: Long = 0L,
+    val precipitationProb: Int? = null
+)
+
+@Immutable
 data class WeatherInfo(
     val city: String,
     val temp: String,
     val icon: String,
     val conditionTag: String,
     val hourly: List<HourlyWeatherEntry> = emptyList()
-)
-
-data class HourlyWeatherEntry(
-    val timeLabel: String,
-    val temp: String,
-    val icon: String,
-    val conditionTag: String
 )
 
 data class WallpaperEntry(
@@ -365,7 +373,8 @@ class WallpaperAndWeatherManager(private val context: Context) {
         val city = prefs.getString("cached_weather_city", null)?.takeIf { it.isNotBlank() } ?: getCity()
         val tag = prefs.getString("cached_weather_tag", "clear").orEmpty().ifBlank { "clear" }
         val icon = prefs.getString("cached_weather_icon", "🌤️").orEmpty().ifBlank { "🌤️" }
-        return WeatherInfo(city = city, temp = temp, icon = icon, conditionTag = tag)
+        val hourly = deserializeHourlyCache(prefs.getString("cached_weather_hourly", null))
+        return WeatherInfo(city = city, temp = temp, icon = icon, conditionTag = tag, hourly = hourly)
     }
 
     private fun saveCachedWeather(info: WeatherInfo, lat: Double? = null, lon: Double? = null) {
@@ -374,6 +383,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
             putString("cached_weather_temp", info.temp)
             putString("cached_weather_icon", info.icon)
             putString("cached_weather_tag", info.conditionTag)
+            putString("cached_weather_hourly", serializeHourlyCache(info.hourly))
             putLong("cached_weather_ts", System.currentTimeMillis())
             if (lat != null && lon != null) {
                 putString("cached_geo_city", info.city.lowercase())
@@ -381,6 +391,20 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 putString("cached_geo_lon", lon.toString())
             }
         }.apply()
+    }
+
+    private fun fetchForecastForCoords(cityName: String, lat: Double, lon: Double): WeatherInfo {
+        val wUrl = URL(buildForecastUrl(lat, lon))
+        val wConn = (wUrl.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 7000
+            readTimeout = 7000
+        }
+        val wText = try {
+            wConn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            wConn.disconnect()
+        }
+        return parseForecastJson(wText, cityName)
     }
 
     suspend fun fetchWeather(cityOverride: String? = null, forceRefresh: Boolean = false): WeatherInfo =
@@ -393,6 +417,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 !forceRefresh &&
                 cityOverride == null &&
                 cached != null &&
+                cached.hourly.isNotEmpty() &&
                 cached.city.equals(requestedCity, ignoreCase = true) &&
                 (now - cachedTs) < 20L * 60_000L
             ) {
@@ -410,49 +435,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 savedGeoCity.equals(requestedCity, ignoreCase = true)
             ) {
                 runCatching {
-                    val wUrl = URL("https://api.open-meteo.com/v1/forecast?latitude=$savedLat&longitude=$savedLon&current_weather=true")
-                    val wConn = (wUrl.openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 7000
-                        readTimeout = 7000
-                    }
-                    val wText = try {
-                        wConn.inputStream.bufferedReader().use { it.readText() }
-                    } finally {
-                        wConn.disconnect()
-                    }
-                    val root = JSONObject(wText)
-                    val current = root.getJSONObject("current_weather")
-                    val tempVal = Math.round(current.getDouble("temperature")).toInt()
-                    val code = current.getInt("weathercode")
-                    val hourlyData = root.optJSONObject("hourly")
-                    val hourlyList = mutableListOf<HourlyWeatherEntry>()
-                    if (hourlyData != null) {
-                        val times = hourlyData.getJSONArray("time")
-                        val temps = hourlyData.getJSONArray("temperature_2m")
-                        val codes = hourlyData.getJSONArray("weathercode")
-                        val nowTs = System.currentTimeMillis() / 1000
-                        var count = 0
-                        for (i in 0 until times.length()) {
-                            val t = times.getLong(i)
-                            if (t >= nowTs - 3600 && count < 12) {
-                                val hTemp = Math.round(temps.getDouble(i)).toInt()
-                                val hCode = codes.getInt(i)
-                                val (hIcon, hTag) = mapWeatherCode(hCode)
-                                val hTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(t * 1000))
-                                hourlyList.add(HourlyWeatherEntry(hTime, "${if(hTemp>0)"+" else ""}$hTemp°C", hIcon, hTag))
-                                count++
-                            }
-                        }
-                    }
-                    val sign = if (tempVal > 0) "+" else ""
-                    val (icon, tag) = mapWeatherCode(code)
-                    val info = WeatherInfo(
-                        city = requestedCity,
-                        temp = "$sign$tempVal°C",
-                        icon = icon,
-                        conditionTag = tag,
-                        hourly = hourlyList
-                    )
+                    val info = fetchForecastForCoords(requestedCity, savedLat, savedLon)
                     saveCachedWeather(info, savedLat, savedLon)
                     return@withContext info
                 }
@@ -481,31 +464,9 @@ class WallpaperAndWeatherManager(private val context: Context) {
                         val lon = loc.getDouble("longitude")
                         val displayCity = loc.optString("name", candidate).ifBlank { candidate }
 
-                        val wUrl = URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true&hourly=temperature_2m,weathercode&timeformat=unixtime")
-                        val wConn = (wUrl.openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 7000
-                            readTimeout = 7000
-                        }
-                        val wText = try {
-                            wConn.inputStream.bufferedReader().use { it.readText() }
-                        } finally {
-                            wConn.disconnect()
-                        }
-
-                        val current = JSONObject(wText).getJSONObject("current_weather")
-                        val tempVal = Math.round(current.getDouble("temperature")).toInt()
-                        val code = current.getInt("weathercode")
-                        val sign = if (tempVal > 0) "+" else ""
-                        val (icon, tag) = mapWeatherCode(code)
-
+                        val info = fetchForecastForCoords(displayCity, lat, lon)
                         // Сохраняем найденное каноническое имя города и координаты
                         setCity(displayCity)
-                        val info = WeatherInfo(
-                            city = displayCity,
-                            temp = "$sign$tempVal°C",
-                            icon = icon,
-                            conditionTag = tag
-                        )
                         saveCachedWeather(info, lat, lon)
                         return@withContext info
                     }
@@ -553,16 +514,172 @@ class WallpaperAndWeatherManager(private val context: Context) {
         return list.filter { it.length >= 2 }
     }
 
-    private fun mapWeatherCode(code: Int): Pair<String, String> {
-        return when (code) {
-            0 -> "☀️" to "clear"
-            1, 2 -> "⛅" to "cloudy"
-            3 -> "☁️" to "overcast"
-            45, 48 -> "🌫️" to "fog"
-            51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧️" to "rain"
-            71, 73, 75, 77, 85, 86 -> "❄️" to "snow"
-            95, 96, 99 -> "⛈️" to "storm"
-            else -> "🌤️" to "clear"
+    companion object {
+        fun buildForecastUrl(lat: Double, lon: Double): String {
+            return "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
+                "&current_weather=true&hourly=temperature_2m,weathercode,precipitation_probability" +
+                "&timeformat=unixtime&forecast_days=2"
+        }
+
+        fun formatTemp(tempC: Double): String {
+            val rounded = tempC.roundToInt()
+            val sign = if (rounded > 0) "+" else ""
+            return "$sign$rounded°C"
+        }
+
+        fun parseForecastJson(
+            jsonText: String,
+            cityName: String,
+            nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+            maxHours: Int = 12,
+            timeZone: TimeZone = TimeZone.getDefault()
+        ): WeatherInfo {
+            val currentBlock = extractJsonObject(jsonText, "current_weather")
+                ?: error("Missing current_weather object in Open-Meteo response")
+            val curTemp = extractDoubleField(currentBlock, "temperature") ?: 0.0
+            val curCode = extractDoubleField(currentBlock, "weathercode")?.toInt() ?: 0
+            val (curIcon, curTag) = mapWeatherCode(curCode)
+
+            val hourlyBlock = extractJsonObject(jsonText, "hourly")
+            val hourlyList = mutableListOf<HourlyWeatherEntry>()
+            if (hourlyBlock != null) {
+                val times = extractNumberArray(hourlyBlock, "time")
+                val temps = extractNumberArray(hourlyBlock, "temperature_2m")
+                val codes = extractNumberArray(hourlyBlock, "weathercode")
+                val pops = extractNumberArray(hourlyBlock, "precipitation_probability")
+                val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+                    this.timeZone = timeZone
+                }
+                val countMax = minOf(times.size, temps.size, codes.size)
+                for (i in 0 until countMax) {
+                    val epochSec = times[i]?.toLong() ?: continue
+                    val tempVal = temps[i] ?: continue
+                    val codeVal = codes[i]?.toInt() ?: 0
+                    if (epochSec >= nowEpochSec - 1800L) {
+                        val (hIcon, hTag) = mapWeatherCode(codeVal)
+                        val label = timeFormat.format(Date(epochSec * 1000L))
+                        val pop = pops.getOrNull(i)?.toInt()?.coerceIn(0, 100)
+                        hourlyList.add(
+                            HourlyWeatherEntry(
+                                timeLabel = label,
+                                temp = formatTemp(tempVal),
+                                icon = hIcon,
+                                conditionTag = hTag,
+                                epochSec = epochSec,
+                                precipitationProb = pop
+                            )
+                        )
+                        if (hourlyList.size >= maxHours) break
+                    }
+                }
+            }
+
+            return WeatherInfo(
+                city = cityName,
+                temp = formatTemp(curTemp),
+                icon = curIcon,
+                conditionTag = curTag,
+                hourly = hourlyList
+            )
+        }
+
+        fun serializeHourlyCache(entries: List<HourlyWeatherEntry>): String {
+            return entries.take(12).joinToString("\n") { e ->
+                listOf(
+                    e.epochSec.toString(),
+                    e.timeLabel.replace("|", ""),
+                    e.temp.replace("|", ""),
+                    e.icon.replace("|", ""),
+                    e.conditionTag.replace("|", ""),
+                    e.precipitationProb?.toString() ?: ""
+                ).joinToString("|")
+            }
+        }
+
+        fun deserializeHourlyCache(raw: String?): List<HourlyWeatherEntry> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return raw.lineSequence()
+                .mapNotNull { line ->
+                    val parts = line.split("|")
+                    if (parts.size < 5) return@mapNotNull null
+                    val epoch = parts[0].toLongOrNull() ?: 0L
+                    val label = parts[1].trim()
+                    val temp = parts[2].trim()
+                    val icon = parts[3].trim()
+                    val tag = parts[4].trim()
+                    val pop = parts.getOrNull(5)?.trim()?.toIntOrNull()
+                    if (label.isEmpty() || temp.isEmpty() || tag.isEmpty()) return@mapNotNull null
+                    HourlyWeatherEntry(
+                        timeLabel = label,
+                        temp = temp,
+                        icon = icon.ifEmpty { "🌤️" },
+                        conditionTag = tag,
+                        epochSec = epoch,
+                        precipitationProb = pop
+                    )
+                }
+                .take(12)
+                .toList()
+        }
+
+        fun mapWeatherCode(code: Int): Pair<String, String> {
+            return when (code) {
+                0 -> "☀️" to "clear"
+                1, 2 -> "⛅" to "cloudy"
+                3 -> "☁️" to "overcast"
+                45, 48 -> "🌫️" to "fog"
+                51, 53, 55, 61, 63, 65, 80, 81, 82 -> "🌧️" to "rain"
+                71, 73, 75, 77, 85, 86 -> "❄️" to "snow"
+                95, 96, 99 -> "⛈️" to "storm"
+                else -> "🌤️" to "clear"
+            }
+        }
+
+        private fun extractJsonObject(json: String, key: String): String? {
+            val match = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\{").find(json) ?: return null
+            val start = match.range.last
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in start until json.length) {
+                val ch = json[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\' && inString) {
+                    escaped = true
+                    continue
+                }
+                if (ch == '"') {
+                    inString = !inString
+                    continue
+                }
+                if (!inString) {
+                    if (ch == '{') depth++
+                    else if (ch == '}') {
+                        depth--
+                        if (depth == 0) return json.substring(start, i + 1)
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun extractDoubleField(objText: String, field: String): Double? {
+            val m = Regex("\"${Regex.escape(field)}\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").find(objText)
+            return m?.groupValues?.get(1)?.toDoubleOrNull()
+        }
+
+        private fun extractNumberArray(objText: String, field: String): List<Double?> {
+            val m = Regex("\"${Regex.escape(field)}\"\\s*:\\s*\\[(.*?)]", RegexOption.DOT_MATCHES_ALL).find(objText)
+                ?: return emptyList()
+            val body = m.groupValues[1].trim()
+            if (body.isEmpty()) return emptyList()
+            return body.split(",").map { token ->
+                val t = token.trim()
+                if (t == "null") null else t.toDoubleOrNull()
+            }
         }
     }
 }

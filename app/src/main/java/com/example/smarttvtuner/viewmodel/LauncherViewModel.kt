@@ -120,6 +120,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             weatherTemp = initialCachedWeather?.temp ?: "--°C",
             weatherCity = initialCachedWeather?.city ?: getSavedWeatherCity(),
             weatherConditionTag = initialCachedWeather?.conditionTag ?: "clear",
+            weatherHourly = initialCachedWeather?.hourly.orEmpty(),
             wallpaperUrl = initialWallpaper.url,
             wallpaperMode = envManager.getWallpaperMode(),
             wallpaperModeLabel = envManager.getWallpaperModeLabel(),
@@ -1228,9 +1229,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openHourlyWeather() {
         onUserInteraction()
         _uiState.update { it.copy(activeOverlay = ActiveOverlay.HourlyWeather) }
-        viewModelScope.launch { 
-            val info = envManager.fetchWeather(forceRefresh = false)
-            _uiState.update { it.copy(weatherHourly = info.hourly) }
+        viewModelScope.launch {
+            val needRefresh = _uiState.value.weatherHourly.isEmpty()
+            val info = envManager.fetchWeather(forceRefresh = needRefresh)
+            _uiState.update {
+                it.copy(
+                    weatherTemp = info.temp,
+                    weatherCity = info.city,
+                    weatherConditionTag = info.conditionTag,
+                    weatherHourly = info.hourly
+                )
+            }
         }
     }
 
@@ -1678,6 +1687,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     weatherTemp = weather.temp,
                     weatherCity = weather.city,
                     weatherConditionTag = weather.conditionTag,
+                    weatherHourly = weather.hourly,
                     wallpaperUrl = if (envManager.getWallpaperMode() == "weather") resolved.url else it.wallpaperUrl
                 )
             }
@@ -1748,7 +1758,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     weatherTemp = weather.temp,
                     weatherCity = weather.city,
-                    weatherConditionTag = weather.conditionTag
+                    weatherConditionTag = weather.conditionTag,
+                    weatherHourly = weather.hourly
                 )
             }
             envManager.refreshDynamicFeedsIfNeeded()

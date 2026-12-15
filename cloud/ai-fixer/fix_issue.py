@@ -410,6 +410,32 @@ def validate_patch_substance(agent_mode: str, edits: list[dict], touched: list[s
                         f"Неиспользуемая переменная `{vname}` с результатом DeviceQuirks в `{rc}` — используй её в реальном условии `if`!"
                     )
 
+    # Проверка D: антипаттерны Jetpack Compose TV (D-Pad фокус на LazyRow/LazyColumn вместо карточек и отсутствие key)
+    if agent_mode == "feature_implement":
+        for rel, added_lines in added_by_file.items():
+            if not rel.startswith("app/src/main/java/"):
+                continue
+            for idx, ln in enumerate(added_lines):
+                s = ln.strip()
+                if s.startswith(("//", "/*", "*")):
+                    continue
+                if re.search(r"\b(?:LazyRow|LazyColumn|TvLazyRow|TvLazyColumn)\s*\(", s):
+                    header_window = "\n".join(added_lines[idx : idx + 8])
+                    if ".focusable(" in header_window.split("{", 1)[0]:
+                        return (
+                            False,
+                            f"D-Pad антипаттерн в `{rel}`: не вешай `.focusable()` на сам `LazyRow`/`LazyColumn` — "
+                            "делай фокусируемыми сами карточки внутри списка через TV `Surface(onClick = ...)` с видимой рамкой!"
+                        )
+                if re.match(r"^(?:items|itemsIndexed)\s*\(", s):
+                    item_window = " ".join(x.strip() for x in added_lines[idx : idx + 5])
+                    if "key" not in item_window:
+                        return (
+                            False,
+                            f"Нарушение правила производительности ТВ в `{rel}`: при добавлении `items`/`itemsIndexed` "
+                            "в `LazyRow`/`LazyColumn` обязательно указывай стабильный `key = ...` и `contentType = ...`!"
+                        )
+
     return True, "OK (substance & wiring verified)"
 
 
@@ -1326,6 +1352,9 @@ def main():
             "в `LauncherScreen.kt` нет поля `viewModel` — используй `state` и колбэки из параметров; при добавлении нового `ActiveOverlay` "
             "обновляй исчерпывающие `when` в `MainActivity.kt`, `LauncherScreen.kt` и `GlassOverlays.kt`, а каждый новый `ActiveOverlay` "
             "и каждый новый `@Composable`/хелпер ОБЯЗАТЕЛЬНО вызывай в реальном рабочем коде (мёртвый/неподключённый код автоматически отклоняется!).\n"
+            "9) Архитектурная чистота: НИКОГДА не перетирай существующий callback (`onOpenWeatherCity` и т.п.), если старый оверлей ещё вызывается из нового окна — "
+            "добавляй отдельный параметр; при добавлении нового поля в сетевой менеджер с быстрым/полным путём и кэшем выноси общий helper и обновляй ВСЕ ветки + кэш; "
+            "в списках помечай data-модели `@Immutable`, указывай `key =` и `contentType =`, и делай фокусируемыми карточки `Surface` (НЕ вешай `.focusable()` на `LazyRow`/`LazyColumn`!).\n"
             f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
             "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
