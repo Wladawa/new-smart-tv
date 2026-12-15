@@ -52,8 +52,8 @@ GEMINI_MODELS_FAST = [
 ]
 GEMINI_MODELS_CODE = [
     "gemini-3.5-flash",
-    "gemini-3.6-flash",
     "gemini-3-flash-preview",
+    "gemini-3.6-flash",
     "gemini-3.8-flash",
     "gemini-flash-latest",
     "gemini-3.5-flash-lite",
@@ -840,10 +840,51 @@ def _fuzzy_line_block_replace(content: str, search: str, replace: str, rel: str)
     return False, content, f"Фрагмент search не найден в {rel} (search={search_preview}).{hint_suffix}"
 
 
+def _try_auto_route_edit(
+    rel: str,
+    search: str,
+    replace: str,
+    allowed_files: list[str] | None,
+) -> tuple[bool, str, str, str]:
+    """Ищет единственное совпадение search среди других файлов из allowed_files при перепутанном path."""
+    if not allowed_files:
+        return False, rel, "", ""
+    candidates = [
+        alt for alt in allowed_files
+        if alt != rel and is_safe_path(alt) and (ROOT / alt).exists()
+    ]
+    exact_hits: list[tuple[str, str, str]] = []
+    for alt in candidates:
+        with open(ROOT / alt, "r", encoding="utf-8", newline="") as fh:
+            raw = fh.read()
+        eol = "\r\n" if "\r\n" in raw else "\n"
+        norm = raw.replace("\r\n", "\n")
+        if norm.count(search) == 1:
+            exact_hits.append((alt, norm.replace(search, replace, 1), eol))
+    if len(exact_hits) == 1:
+        alt, updated_lf, eol = exact_hits[0]
+        return True, alt, updated_lf.replace("\n", eol), f"[AI] Auto-routed edit from {rel} -> {alt} (unique exact match)"
+
+    fuzzy_hits: list[tuple[str, str, str]] = []
+    for alt in candidates:
+        with open(ROOT / alt, "r", encoding="utf-8", newline="") as fh:
+            raw = fh.read()
+        eol = "\r\n" if "\r\n" in raw else "\n"
+        norm = raw.replace("\r\n", "\n")
+        ok_fz, updated_lf, _ = _fuzzy_line_block_replace(norm, search, replace, alt)
+        if ok_fz:
+            fuzzy_hits.append((alt, updated_lf.replace("\n", eol), eol))
+    if len(fuzzy_hits) == 1:
+        alt, updated_raw, _ = fuzzy_hits[0]
+        return True, alt, updated_raw, f"[AI] Auto-routed edit from {rel} -> {alt} (unique fuzzy match)"
+    return False, rel, "", ""
+
+
 def apply_edits(
     edits: list[dict],
     max_files: int = MAX_FILES_PER_FIX,
     max_changed_lines: int = MAX_CHANGED_LINES,
+    allowed_files: list[str] | None = None,
 ) -> tuple[bool, str, list[str]]:
     if not edits:
         return (
@@ -853,17 +894,12 @@ def apply_edits(
             [],
         )
 
-    touched: list[str] = []
     for ed in edits:
         rel = str(ed.get("path", "")).replace("\\", "/").lstrip("./")
         if not is_safe_path(rel):
             return False, f"Запрещённый путь для автофикса: {rel}", []
-        if rel not in touched:
-            touched.append(rel)
 
-    if len(touched) > max_files:
-        return False, f"Слишком много файлов ({len(touched)} > {max_files}) — требуется проверка человеком", []
-
+    touched: list[str] = []
     for ed in edits:
         rel = str(ed.get("path", "")).replace("\\", "/").lstrip("./")
         search = str(ed.get("search", "")).replace("\r\n", "\n")
@@ -877,18 +913,33 @@ def apply_edits(
         content = raw_content.replace("\r\n", "\n")
         if not search:
             return False, f"Пустой фрагмент search в {rel}", []
+        target_rel = rel
+        target_path = fpath
         exact_count = content.count(search)
         if exact_count == 1:
-            updated_lf = content.replace(search, replace, 1)
+            written_text = content.replace(search, replace, 1).replace("\n", eol)
         elif exact_count > 1:
             return False, f"Фрагмент search неоднозначен ({exact_count} совпадений) в {rel}", []
         else:
             ok_fuzzy, updated_lf, fuzzy_msg = _fuzzy_line_block_replace(content, search, replace, rel)
-            if not ok_fuzzy:
-                return False, fuzzy_msg, []
-            log(fuzzy_msg)
-        with open(fpath, "w", encoding="utf-8", newline="") as fh:
-            fh.write(updated_lf.replace("\n", eol))
+            if ok_fuzzy:
+                log(fuzzy_msg)
+                written_text = updated_lf.replace("\n", eol)
+            else:
+                ok_route, alt_rel, routed_raw, route_msg = _try_auto_route_edit(rel, search, replace, allowed_files)
+                if not ok_route:
+                    return False, fuzzy_msg, []
+                log(route_msg)
+                target_rel = alt_rel
+                target_path = ROOT / alt_rel
+                written_text = routed_raw
+
+        if target_rel not in touched:
+            touched.append(target_rel)
+        if len(touched) > max_files:
+            return False, f"Слишком много файлов ({len(touched)} > {max_files}) — требуется проверка человеком", []
+        with open(target_path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(written_text)
 
     # Проверяем реальный объём diff (игнорируя случайные различия CRLF/LF)
     diff_stat = subprocess.run(["git", "diff", "--numstat", "-w"], cwd=ROOT, capture_output=True, text=True)
@@ -1356,7 +1407,13 @@ def main():
         edits_list = plan.get("edits") or []
         max_f = MAX_FILES_PER_FEATURE if agent_mode == "feature_implement" else MAX_FILES_PER_FIX
         max_l = MAX_CHANGED_LINES_FEATURE if agent_mode == "feature_implement" else MAX_CHANGED_LINES
-        ok_apply, apply_msg, touched = apply_edits(edits_list, max_files=max_f, max_changed_lines=max_l)
+        allowed_scope = repair_files if working_tree_has_patch else chosen
+        ok_apply, apply_msg, touched = apply_edits(
+            edits_list,
+            max_files=max_f,
+            max_changed_lines=max_l,
+            allowed_files=allowed_scope,
+        )
         all_modified = _current_modified_files() or touched
         log(f"[AI] Attempt {attempt} apply (incremental={working_tree_has_patch}): {ok_apply} — {apply_msg}")
         if not ok_apply:
