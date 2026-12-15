@@ -1223,21 +1223,58 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openCityPicker() {
         onUserInteraction()
-        _uiState.update { it.copy(activeOverlay = ActiveOverlay.CityPicker) }
+        _uiState.update {
+            it.copy(
+                isHourlyWeatherExpanded = false,
+                activeOverlay = ActiveOverlay.CityPicker
+            )
+        }
     }
 
-    fun openHourlyWeather() {
+    fun toggleHourlyWeather() {
         onUserInteraction()
-        _uiState.update { it.copy(activeOverlay = ActiveOverlay.HourlyWeather) }
+        val opening = !_uiState.value.isHourlyWeatherExpanded
+        if (!opening) {
+            _uiState.update { it.copy(isHourlyWeatherExpanded = false) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isHourlyWeatherExpanded = true,
+                isHourlyWeatherLoading = it.weatherHourly.isEmpty(),
+                hourlyWeatherError = null
+            )
+        }
+        loadHourlyForecast(forceRefresh = _uiState.value.weatherHourly.isEmpty())
+    }
+
+    fun closeHourlyWeather() {
+        _uiState.update { it.copy(isHourlyWeatherExpanded = false) }
+    }
+
+    fun refreshHourlyWeather() {
+        onUserInteraction()
+        _uiState.update {
+            it.copy(
+                isHourlyWeatherExpanded = true,
+                isHourlyWeatherLoading = true,
+                hourlyWeatherError = null
+            )
+        }
+        loadHourlyForecast(forceRefresh = true)
+    }
+
+    private fun loadHourlyForecast(forceRefresh: Boolean) {
         viewModelScope.launch {
-            val needRefresh = _uiState.value.weatherHourly.isEmpty()
-            val info = envManager.fetchWeather(forceRefresh = needRefresh)
+            val info = envManager.fetchWeather(forceRefresh = forceRefresh)
             _uiState.update {
                 it.copy(
                     weatherTemp = info.temp,
                     weatherCity = info.city,
                     weatherConditionTag = info.conditionTag,
-                    weatherHourly = info.hourly
+                    weatherHourly = info.hourly,
+                    isHourlyWeatherLoading = false,
+                    hourlyWeatherError = if (info.hourly.isEmpty()) "Не удалось загрузить прогноз" else null
                 )
             }
         }
@@ -1672,15 +1709,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun saveWeatherCity(city: String) {
         val trimmed = city.trim()
         if (trimmed.isEmpty()) return
-        envManager.setCity(trimmed)
         _uiState.update { it.copy(weatherCity = trimmed, weatherTemp = "...") }
-        refreshWeatherImmediately(trimmed)
-        showToast("Город: $trimmed")
+        refreshWeatherImmediately(trimmed, validateCity = true)
     }
 
-    private fun refreshWeatherImmediately(cityOverride: String? = null) {
+    private fun refreshWeatherImmediately(cityOverride: String? = null, validateCity: Boolean = false) {
         viewModelScope.launch {
-            val weather = envManager.fetchWeather(cityOverride)
+            val weather = envManager.fetchWeather(
+                cityOverride = cityOverride,
+                forceRefresh = cityOverride != null
+            )
+            if (validateCity && cityOverride != null && weather.errorDetail?.startsWith("geo_empty") == true) {
+                val fallback = envManager.getCachedWeather()
+                _uiState.update {
+                    it.copy(
+                        weatherTemp = fallback?.temp ?: weather.temp,
+                        weatherCity = fallback?.city ?: envManager.getCity(),
+                        weatherConditionTag = fallback?.conditionTag ?: it.weatherConditionTag,
+                        weatherHourly = fallback?.hourly ?: it.weatherHourly
+                    )
+                }
+                showToast("Город «$cityOverride» не найден")
+                return@launch
+            }
+            if (validateCity && cityOverride != null && weather.errorDetail != null && !weather.errorDetail.startsWith("geo_empty")) {
+                envManager.setCity(cityOverride)
+            }
             val resolved = envManager.resolveWallpaper(weather.conditionTag)
             _uiState.update {
                 it.copy(
@@ -1688,8 +1742,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     weatherCity = weather.city,
                     weatherConditionTag = weather.conditionTag,
                     weatherHourly = weather.hourly,
+                    hourlyWeatherError = null,
                     wallpaperUrl = if (envManager.getWallpaperMode() == "weather") resolved.url else it.wallpaperUrl
                 )
+            }
+            if (validateCity && cityOverride != null) {
+                showToast("Город: ${weather.city}")
             }
         }
     }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -31,7 +32,8 @@ data class WeatherInfo(
     val temp: String,
     val icon: String,
     val conditionTag: String,
-    val hourly: List<HourlyWeatherEntry> = emptyList()
+    val hourly: List<HourlyWeatherEntry> = emptyList(),
+    val errorDetail: String? = null
 )
 
 data class WallpaperEntry(
@@ -393,18 +395,65 @@ class WallpaperAndWeatherManager(private val context: Context) {
         }.apply()
     }
 
-    private fun fetchForecastForCoords(cityName: String, lat: Double, lon: Double): WeatherInfo {
-        val wUrl = URL(buildForecastUrl(lat, lon))
-        val wConn = (wUrl.openConnection() as HttpURLConnection).apply {
+    private fun readHttpText(urlStr: String): String {
+        val url = URL(urlStr)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 7000
             readTimeout = 7000
+            setRequestProperty("User-Agent", "SmartTVTuner/1.0")
+            setRequestProperty("Accept", "application/json")
         }
-        val wText = try {
-            wConn.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errSnippet = runCatching {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() }
+                }.getOrNull().orEmpty().take(120)
+                throw IOException("HTTP $code: $errSnippet")
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
-            wConn.disconnect()
+            conn.disconnect()
         }
+    }
+
+    private fun fetchForecastForCoords(cityName: String, lat: Double, lon: Double): WeatherInfo {
+        val wText = readHttpText(buildForecastUrl(lat, lon))
         return parseForecastJson(wText, cityName)
+    }
+
+    private fun geocodeAndFetch(city: String): Pair<WeatherInfo?, String> {
+        val candidates = buildCityGeocodeCandidates(city)
+        var lastDiag = "geo_empty($city)"
+        var hadException = false
+        for (candidate in candidates) {
+            try {
+                val encodedCity = URLEncoder.encode(candidate, "UTF-8")
+                val geoText = readHttpText("https://geocoding-api.open-meteo.com/v1/search?name=$encodedCity&count=3&language=ru&format=json")
+
+                val geoJson = JSONObject(geoText)
+                val results = geoJson.optJSONArray("results")
+                if (results != null && results.length() > 0) {
+                    val loc = results.getJSONObject(0)
+                    val lat = loc.getDouble("latitude")
+                    val lon = loc.getDouble("longitude")
+                    val displayCity = loc.optString("name", candidate).ifBlank { candidate }
+
+                    val info = fetchForecastForCoords(displayCity, lat, lon)
+                    // Сохраняем найденное каноническое имя города и координаты
+                    setCity(displayCity)
+                    saveCachedWeather(info, lat, lon)
+                    return info to "ok"
+                } else {
+                    lastDiag = "geo_empty($candidate,len=${geoText.length})"
+                }
+            } catch (e: Exception) {
+                hadException = true
+                lastDiag = "${e.javaClass.simpleName}: ${e.message?.take(100)}"
+                runCatching { android.util.Log.e("WeatherManager", "Geocode/forecast failed for $candidate: $lastDiag", e) }
+            }
+        }
+        return null to lastDiag
     }
 
     suspend fun fetchWeather(cityOverride: String? = null, forceRefresh: Boolean = false): WeatherInfo =
@@ -424,6 +473,8 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 return@withContext cached
             }
 
+            var lastDiag = "city=$requestedCity"
+
             // Быстрый путь: используем кэшированные координаты того же города без лишнего geocode-запроса
             val savedGeoCity = prefs.getString("cached_geo_city", null)
             val savedLat = prefs.getString("cached_geo_lat", null)?.toDoubleOrNull()
@@ -434,87 +485,104 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 savedLon != null &&
                 savedGeoCity.equals(requestedCity, ignoreCase = true)
             ) {
-                runCatching {
+                try {
                     val info = fetchForecastForCoords(requestedCity, savedLat, savedLon)
                     saveCachedWeather(info, savedLat, savedLon)
                     return@withContext info
+                } catch (e: Exception) {
+                    lastDiag = "fast:${e.javaClass.simpleName}: ${e.message?.take(100)}"
+                    runCatching { android.util.Log.e("WeatherManager", lastDiag, e) }
                 }
             }
 
-            val candidates = buildCityGeocodeCandidates(requestedCity)
-            for (candidate in candidates) {
-                try {
-                    val encodedCity = URLEncoder.encode(candidate, "UTF-8")
-                    val geoUrl = URL("https://geocoding-api.open-meteo.com/v1/search?name=$encodedCity&count=3&language=ru&format=json")
-                    val geoConn = (geoUrl.openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 7000
-                        readTimeout = 7000
-                    }
-                    val geoText = try {
-                        geoConn.inputStream.bufferedReader().use { it.readText() }
-                    } finally {
-                        geoConn.disconnect()
-                    }
+            val (fetched, geoDiag) = geocodeAndFetch(requestedCity)
+            if (fetched != null) {
+                return@withContext fetched
+            }
+            lastDiag = geoDiag
 
-                    val geoJson = JSONObject(geoText)
-                    val results = geoJson.optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        val loc = results.getJSONObject(0)
-                        val lat = loc.getDouble("latitude")
-                        val lon = loc.getDouble("longitude")
-                        val displayCity = loc.optString("name", candidate).ifBlank { candidate }
-
-                        val info = fetchForecastForCoords(displayCity, lat, lon)
-                        // Сохраняем найденное каноническое имя города и координаты
-                        setCity(displayCity)
-                        saveCachedWeather(info, lat, lon)
-                        return@withContext info
+            // Самовосстановление: если сохранённый weather_city был повреждён голосовой фразой (geo_empty),
+            // возвращаемся к валидному кэшированному городу/координатам и перезаписываем weather_city.
+            if (cityOverride == null && geoDiag.startsWith("geo_empty(")) {
+                if (
+                    savedGeoCity != null &&
+                    savedLat != null &&
+                    savedLon != null &&
+                    !savedGeoCity.equals(requestedCity, ignoreCase = true)
+                ) {
+                    try {
+                        val healedName = cached?.city?.takeIf { it.isNotBlank() } ?: savedGeoCity
+                        val healedInfo = fetchForecastForCoords(healedName, savedLat, savedLon)
+                        setCity(healedInfo.city)
+                        saveCachedWeather(healedInfo, savedLat, savedLon)
+                        return@withContext healedInfo
+                    } catch (e: Exception) {
+                        runCatching { android.util.Log.e("WeatherManager", "Auto-heal fast-path failed: ${e.message}", e) }
                     }
-                } catch (_: Exception) {
+                }
+                if (
+                    cached != null &&
+                    cached.city.isNotBlank() &&
+                    !cached.city.equals(requestedCity, ignoreCase = true)
+                ) {
+                    val (healedInfo, _) = geocodeAndFetch(cached.city)
+                    if (healedInfo != null) {
+                        return@withContext healedInfo
+                    }
                 }
             }
 
-            return@withContext cached ?: WeatherInfo(
+            return@withContext cached?.copy(errorDetail = lastDiag) ?: WeatherInfo(
                 city = requestedCity,
                 temp = "--°C",
                 icon = "🌤️",
-                conditionTag = "clear"
+                conditionTag = "clear",
+                errorDetail = lastDiag
             )
         }
 
-    private fun buildCityGeocodeCandidates(rawCity: String): List<String> {
-        val cleaned = rawCity.trim()
-            .replace(Regex("^(в|во|на|для|по|городе|город)\\s+", RegexOption.IGNORE_CASE), "")
-            .trim()
-        if (cleaned.isEmpty()) return listOf("Kyiv")
-        val lower = cleaned.lowercase()
-        val list = linkedSetOf(cleaned)
-        if (lower.length > 4) {
-            when {
-                lower.endsWith("ах") || lower.endsWith("ях") -> {
-                    list.add(cleaned.dropLast(2) + "ы")
-                    list.add(cleaned.dropLast(2) + "и")
-                    list.add(cleaned.dropLast(2))
-                }
-                lower.endsWith("е") -> {
-                    list.add(cleaned.dropLast(1))
-                    list.add(cleaned.dropLast(1) + "а")
-                    list.add(cleaned.dropLast(1) + "я")
-                }
-                lower.endsWith("у") || lower.endsWith("ю") || lower.endsWith("и") -> {
-                    list.add(cleaned.dropLast(1) + "а")
-                    list.add(cleaned.dropLast(1) + "я")
-                    list.add(cleaned.dropLast(1))
-                }
-                lower.endsWith("а") -> {
-                    list.add(cleaned.dropLast(1))
+    companion object {
+        internal fun buildCityGeocodeCandidates(rawCity: String): List<String> {
+            val baseNoRegion = rawCity.trim()
+                .replace(Regex("\\([^)]*\\)"), " ")
+                .substringBefore(',')
+                .replace(Regex("^(в|во|на|для|по|городе|город)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val cleaned = rawCity.trim()
+                .replace(Regex("^(в|во|на|для|по|городе|город)\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (baseNoRegion.isEmpty() && cleaned.isEmpty()) return listOf("Kyiv")
+            val primary = baseNoRegion.ifEmpty { cleaned }
+            val lower = primary.lowercase()
+            val list = linkedSetOf(primary)
+            if (cleaned.isNotEmpty()) list.add(cleaned)
+            if (lower.length > 4) {
+                when {
+                    lower.endsWith("ах") || lower.endsWith("ях") -> {
+                        list.add(primary.dropLast(2) + "ы")
+                        list.add(primary.dropLast(2) + "и")
+                        list.add(primary.dropLast(2))
+                    }
+                    lower.endsWith("е") -> {
+                        list.add(primary.dropLast(1))
+                        list.add(primary.dropLast(1) + "а")
+                        list.add(primary.dropLast(1) + "я")
+                    }
+                    lower.endsWith("у") || lower.endsWith("ю") || lower.endsWith("и") -> {
+                        list.add(primary.dropLast(1) + "а")
+                        list.add(primary.dropLast(1) + "я")
+                        list.add(primary.dropLast(1))
+                    }
+                    lower.endsWith("а") -> {
+                        list.add(primary.dropLast(1))
+                    }
                 }
             }
+            return list.filter { it.length >= 2 }
         }
-        return list.filter { it.length >= 2 }
-    }
 
-    companion object {
         fun buildForecastUrl(lat: Double, lon: Double): String {
             return "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&current_weather=true&hourly=temperature_2m,weathercode,precipitation_probability" +
@@ -530,7 +598,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
         fun parseForecastJson(
             jsonText: String,
             cityName: String,
-            nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+            nowEpochSec: Long? = null,
             maxHours: Int = 12,
             timeZone: TimeZone = TimeZone.getDefault()
         ): WeatherInfo {
@@ -538,6 +606,9 @@ class WallpaperAndWeatherManager(private val context: Context) {
                 ?: error("Missing current_weather object in Open-Meteo response")
             val curTemp = extractDoubleField(currentBlock, "temperature") ?: 0.0
             val curCode = extractDoubleField(currentBlock, "weathercode")?.toInt() ?: 0
+            val anchorEpochSec = nowEpochSec
+                ?: extractDoubleField(currentBlock, "time")?.toLong()
+                ?: (System.currentTimeMillis() / 1000L)
             val (curIcon, curTag) = mapWeatherCode(curCode)
 
             val hourlyBlock = extractJsonObject(jsonText, "hourly")
@@ -555,7 +626,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
                     val epochSec = times[i]?.toLong() ?: continue
                     val tempVal = temps[i] ?: continue
                     val codeVal = codes[i]?.toInt() ?: 0
-                    if (epochSec >= nowEpochSec - 1800L) {
+                    if (epochSec >= anchorEpochSec - 1800L) {
                         val (hIcon, hTag) = mapWeatherCode(codeVal)
                         val label = timeFormat.format(Date(epochSec * 1000L))
                         val pop = pops.getOrNull(i)?.toInt()?.coerceIn(0, 100)
@@ -635,9 +706,31 @@ class WallpaperAndWeatherManager(private val context: Context) {
             }
         }
 
+        private fun findJsonKeyValueStart(json: String, key: String): Int {
+            val token = "\"$key\""
+            var searchFrom = 0
+            while (searchFrom < json.length) {
+                val idx = json.indexOf(token, searchFrom)
+                if (idx < 0) return -1
+                if (idx > 0 && json[idx - 1] == '\\') {
+                    searchFrom = idx + token.length
+                    continue
+                }
+                var p = idx + token.length
+                while (p < json.length && json[p].isWhitespace()) p++
+                if (p < json.length && json[p] == ':') {
+                    p++
+                    while (p < json.length && json[p].isWhitespace()) p++
+                    return if (p < json.length) p else -1
+                }
+                searchFrom = idx + token.length
+            }
+            return -1
+        }
+
         private fun extractJsonObject(json: String, key: String): String? {
-            val match = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\\{").find(json) ?: return null
-            val start = match.range.last
+            val start = findJsonKeyValueStart(json, key)
+            if (start < 0 || json[start] != '{') return null
             var depth = 0
             var inString = false
             var escaped = false
@@ -667,16 +760,28 @@ class WallpaperAndWeatherManager(private val context: Context) {
         }
 
         private fun extractDoubleField(objText: String, field: String): Double? {
-            val m = Regex("\"${Regex.escape(field)}\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").find(objText)
-            return m?.groupValues?.get(1)?.toDoubleOrNull()
+            val start = findJsonKeyValueStart(objText, field)
+            if (start < 0) return null
+            var end = start
+            while (end < objText.length) {
+                val ch = objText[end]
+                if (ch.isDigit() || ch == '-' || ch == '+' || ch == '.' || ch == 'e' || ch == 'E') {
+                    end++
+                } else {
+                    break
+                }
+            }
+            return if (end > start) objText.substring(start, end).toDoubleOrNull() else null
         }
 
         private fun extractNumberArray(objText: String, field: String): List<Double?> {
-            val m = Regex("\"${Regex.escape(field)}\"\\s*:\\s*\\[(.*?)]", RegexOption.DOT_MATCHES_ALL).find(objText)
-                ?: return emptyList()
-            val body = m.groupValues[1].trim()
+            val start = findJsonKeyValueStart(objText, field)
+            if (start < 0 || objText[start] != '[') return emptyList()
+            val closeIdx = objText.indexOf(']', start + 1)
+            if (closeIdx <= start + 1) return emptyList()
+            val body = objText.substring(start + 1, closeIdx).trim()
             if (body.isEmpty()) return emptyList()
-            return body.split(",").map { token ->
+            return body.split(',').map { token ->
                 val t = token.trim()
                 if (t == "null") null else t.toDoubleOrNull()
             }

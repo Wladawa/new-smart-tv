@@ -1355,6 +1355,7 @@ def main():
             "9) Архитектурная чистота: НИКОГДА не перетирай существующий callback (`onOpenWeatherCity` и т.п.), если старый оверлей ещё вызывается из нового окна — "
             "добавляй отдельный параметр; при добавлении нового поля в сетевой менеджер с быстрым/полным путём и кэшем выноси общий helper и обновляй ВСЕ ветки + кэш; "
             "в списках помечай data-модели `@Immutable`, указывай `key =` и `contentType =`, и делай фокусируемыми карточки `Surface` (НЕ вешай `.focusable()` на `LazyRow`/`LazyColumn`!).\n"
+            "10) Осторожно с `Regex` на Android ICU4C: никогда не пиши сложные `Regex` с `Regex.escape` и неэкранированными скобками для парсинга JSON/строк (Android API 30 кидает `PatternSyntaxException` даже когда JVM-тесты проходят) — используй `indexOf` или `JSONObject`.\n"
             f"Допустимо изменить до {MAX_FILES_PER_FEATURE} файлов и до {MAX_CHANGED_LINES_FEATURE} строк. "
             "Если реализация чистая и полная — ставь can_autofix=true и confidence='high'.\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."

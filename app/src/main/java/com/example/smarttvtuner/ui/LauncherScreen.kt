@@ -4,20 +4,32 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -29,10 +41,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.example.smarttvtuner.HourlyWeatherEntry
 import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.model.ActiveOverlay
 import com.example.smarttvtuner.model.AfrPlayerProfile
@@ -49,7 +66,9 @@ import com.example.smarttvtuner.ui.components.IptvPlayerOverlay
 import com.example.smarttvtuner.ui.components.LauncherTopBar
 import com.example.smarttvtuner.ui.components.ShelvesDrawer
 import com.example.smarttvtuner.ui.components.SleepModeOverlay
+import com.example.smarttvtuner.ui.components.WeatherVectorIcon
 import com.example.smarttvtuner.ui.theme.GlassColors
+import kotlinx.coroutines.delay
 
 @Composable
 fun LauncherScreen(
@@ -72,7 +91,9 @@ fun LauncherScreen(
     onMediaOpenOtherApp: (WatchHistoryItem) -> Unit,
     onMediaMarkWatched: (WatchHistoryItem) -> Unit,
     onMediaRemove: (WatchHistoryItem) -> Unit,
-    onOpenHourlyWeather: () -> Unit,
+    onToggleHourlyWeather: () -> Unit,
+    onCloseHourlyWeather: () -> Unit,
+    onRefreshHourlyWeather: () -> Unit,
     onOpenWeatherCity: () -> Unit,
     onOpenIptv: () -> Unit,
     onSelectIptvCategory: (String) -> Unit,
@@ -150,7 +171,15 @@ fun LauncherScreen(
 ) {
     val context = LocalContext.current
     val topBarFocusRequester = remember { FocusRequester() }
+    val hourlyWeatherFocusRequester = remember { FocusRequester() }
     val favoritesFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(state.isHourlyWeatherExpanded) {
+        if (state.isHourlyWeatherExpanded) {
+            delay(60)
+            runCatching { hourlyWeatherFocusRequester.requestFocus() }
+        }
+    }
 
     val fallbackGradient = remember(state.wallpaperMode, state.weatherConditionTag) {
         val colors = when (state.wallpaperMode) {
@@ -179,9 +208,16 @@ fun LauncherScreen(
                     val code = keyEvent.nativeKeyEvent.keyCode
                     if (state.activeOverlay is ActiveOverlay.None) {
                         when (code) {
-                            AndroidKeyEvent.KEYCODE_BACK -> if (state.isDrawerExpanded) {
-                                onExpandDrawerChange(false)
-                                return@onPreviewKeyEvent true
+                            AndroidKeyEvent.KEYCODE_BACK -> when {
+                                state.isHourlyWeatherExpanded -> {
+                                    onCloseHourlyWeather()
+                                    runCatching { topBarFocusRequester.requestFocus() }
+                                    return@onPreviewKeyEvent true
+                                }
+                                state.isDrawerExpanded -> {
+                                    onExpandDrawerChange(false)
+                                    return@onPreviewKeyEvent true
+                                }
                             }
                             AndroidKeyEvent.KEYCODE_CHANNEL_UP,
                             AndroidKeyEvent.KEYCODE_PAGE_UP -> {
@@ -249,11 +285,13 @@ fun LauncherScreen(
                     weatherTemp = state.weatherTemp,
                     weatherCity = state.weatherCity,
                     weatherConditionTag = state.weatherConditionTag,
+                    isHourlyWeatherExpanded = state.isHourlyWeatherExpanded,
                     usbDrivesCount = state.usbDrives.size,
                     isNetworkOnline = state.connectivityStatus.isOnline,
                     topBarEntryFocusRequester = topBarFocusRequester,
-                    downFocusRequester = favoritesFocusRequester,
-                    onWeatherClick = onOpenHourlyWeather,
+                    downFocusRequester = if (state.isHourlyWeatherExpanded) hourlyWeatherFocusRequester else favoritesFocusRequester,
+                    onWeatherClick = onToggleHourlyWeather,
+                    onWeatherLongClick = onOpenWeatherCity,
                     onUsbClick = onOpenUsbStorage,
                     onIptvClick = onOpenIptv,
                     onNextWallpaper = onNextWallpaper,
@@ -263,6 +301,28 @@ fun LauncherScreen(
                     onSettingsClick = onOpenSettings,
                     onSleepClick = { onSleepModeChange(true) }
                 )
+
+                AnimatedVisibility(
+                    visible = state.isHourlyWeatherExpanded && !state.isSleepMode,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    HourlyWeatherDropdownStrip(
+                        city = state.weatherCity,
+                        hourly = state.weatherHourly,
+                        isLoading = state.isHourlyWeatherLoading,
+                        errorMessage = state.hourlyWeatherError,
+                        firstFocusRequester = hourlyWeatherFocusRequester,
+                        upFocusRequester = topBarFocusRequester,
+                        downFocusRequester = favoritesFocusRequester,
+                        onOpenCityPicker = onOpenWeatherCity,
+                        onRefresh = onRefreshHourlyWeather,
+                        onClose = {
+                            onCloseHourlyWeather()
+                            runCatching { topBarFocusRequester.requestFocus() }
+                        }
+                    )
+                }
 
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -437,6 +497,202 @@ fun LauncherScreen(
                 weatherCity = state.weatherCity,
                 isScreenBlackedOut = state.isSleepScreenBlackedOut,
                 onWakeUp = { onSleepModeChange(false) }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HourlyWeatherDropdownStrip(
+    city: String,
+    hourly: List<HourlyWeatherEntry>,
+    isLoading: Boolean,
+    errorMessage: String?,
+    firstFocusRequester: FocusRequester,
+    upFocusRequester: FocusRequester,
+    downFocusRequester: FocusRequester,
+    onOpenCityPicker: () -> Unit,
+    onRefresh: () -> Unit,
+    onClose: () -> Unit
+) {
+    val containerShape = RoundedCornerShape(16.dp)
+    val tileShape = RoundedCornerShape(13.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .clip(containerShape)
+            .background(Color(0xB80F172A))
+            .border(1.dp, GlassColors.BorderSubtle, containerShape)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .focusProperties {
+                up = upFocusRequester
+                down = downFocusRequester
+            }
+    ) {
+        if (hourly.isEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = errorMessage ?: if (isLoading) "Загрузка прогноза для $city..." else "Нет почасовых данных",
+                    color = GlassColors.TextSecondary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                DropdownWeatherChipTile(
+                    title = "Обновить",
+                    subtitle = "Повторить",
+                    modifier = Modifier.focusRequester(firstFocusRequester),
+                    onClick = onRefresh
+                )
+                DropdownWeatherChipTile(
+                    title = "📍 Город",
+                    subtitle = city,
+                    onClick = onOpenCityPicker
+                )
+                DropdownWeatherChipTile(
+                    title = "✕ Скрыть",
+                    subtitle = "Назад",
+                    onClick = onClose
+                )
+            }
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                itemsIndexed(
+                    items = hourly,
+                    key = { idx, item -> if (item.epochSec > 0L) item.epochSec else "${item.timeLabel}_$idx" },
+                    contentType = { _, _ -> "hourly_weather_tile" }
+                ) { idx, item ->
+                    Surface(
+                        onClick = {},
+                        modifier = Modifier
+                            .width(82.dp)
+                            .focusProperties {
+                                up = upFocusRequester
+                                down = downFocusRequester
+                            }
+                            .then(if (idx == 0) Modifier.focusRequester(firstFocusRequester) else Modifier),
+                        shape = ClickableSurfaceDefaults.shape(tileShape),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color(0x521E293B),
+                            focusedContainerColor = GlassColors.ChipFocused,
+                            pressedContainerColor = GlassColors.ChipFocused,
+                            contentColor = Color.White,
+                            focusedContentColor = Color.White
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = tileShape),
+                            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = tileShape)
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = item.timeLabel,
+                                color = GlassColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            WeatherVectorIcon(
+                                conditionTag = item.conditionTag,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = item.temp,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val pop = item.precipitationProb
+                            if (pop != null && pop >= 20) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "💧$pop%",
+                                    color = Color(0xFF7DD3FC),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "weather_city_picker_tile", contentType = "hourly_action_tile") {
+                    DropdownWeatherChipTile(
+                        title = "📍 Город",
+                        subtitle = city,
+                        modifier = Modifier.focusProperties {
+                            up = upFocusRequester
+                            down = downFocusRequester
+                        },
+                        onClick = onOpenCityPicker
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun DropdownWeatherChipTile(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tileShape = RoundedCornerShape(13.dp)
+    Surface(
+        onClick = onClick,
+        modifier = modifier.width(106.dp),
+        shape = ClickableSurfaceDefaults.shape(tileShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color(0x521E293B),
+            focusedContainerColor = GlassColors.ChipFocused,
+            pressedContainerColor = GlassColors.ChipFocused,
+            contentColor = Color.White,
+            focusedContentColor = Color.White
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = tileShape),
+            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = tileShape)
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 14.dp)
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = GlassColors.TextSecondary,
+                fontSize = 11.5.sp,
+                maxLines = 1
             )
         }
     }

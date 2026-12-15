@@ -1,6 +1,7 @@
 package com.example.smarttvtuner
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
@@ -82,5 +83,48 @@ class WallpaperAndWeatherManagerTest {
         assertTrue(WallpaperAndWeatherManager.deserializeHourlyCache(null).isEmpty())
         assertTrue(WallpaperAndWeatherManager.deserializeHourlyCache("").isEmpty())
         assertTrue(WallpaperAndWeatherManager.deserializeHourlyCache("broken|line").isEmpty())
+    }
+
+    @Test
+    fun parseForecastJson_handlesRealOpenMeteoResponseWithUnitsAndServerTimeAnchor() {
+        val realJson = """
+            {"latitude":47.848026,"longitude":35.060448,"generationtime_ms":0.16,"utc_offset_seconds":0,"timezone":"GMT","timezone_abbreviation":"GMT","elevation":63.0,"current_weather_units":{"time":"unixtime","interval":"seconds","temperature":"°C","windspeed":"km/h","winddirection":"°","is_day":"","weathercode":"wmo code"},"current_weather":{"time":1797362100,"interval":900,"temperature":-3.3,"windspeed":6.6,"winddirection":315,"is_day":0,"weathercode":1},"hourly_units":{"time":"unixtime","temperature_2m":"°C","weathercode":"wmo code","precipitation_probability":"%"},"hourly":{"time":[1797354000,1797357600,1797361200,1797364800,1797368400,1797372000,1797375600,1797379200,1797382800,1797386400,1797390000,1797393600,1797397200,1797400800,1797404400],"temperature_2m":[-2.4,-2.2,-2.0,-1.9,-2.3,-2.5,-2.3,-2.6,-2.8,-3.0,-3.3,-3.6,-3.7,-3.8,-3.7],"weathercode":[71,3,3,3,2,3,3,3,3,3,3,3,3,3,71],"precipitation_probability":[3,5,3,3,0,0,0,0,0,0,0,0,0,20,58]}}
+        """.trimIndent()
+
+        val info = WallpaperAndWeatherManager.parseForecastJson(
+            jsonText = realJson,
+            cityName = "Запорожье",
+            nowEpochSec = null,
+            maxHours = 12,
+            timeZone = TimeZone.getTimeZone("Europe/Kyiv")
+        )
+        assertEquals("Запорожье", info.city)
+        assertEquals("-3°C", info.temp)
+        assertEquals("cloudy", info.conditionTag)
+        assertEquals(12, info.hourly.size)
+        // current_weather.time=1797362100 -> anchor-1800=1797360300 -> первый слот 1797361200
+        assertEquals(1797361200L, info.hourly.first().epochSec)
+        assertEquals("-2°C", info.hourly.first().temp)
+    }
+
+    @Test
+    fun buildCityGeocodeCandidates_stripsRegionAndCountrySuffix() {
+        val candidates = WallpaperAndWeatherManager.buildCityGeocodeCandidates("Запорожье, Украина")
+        assertEquals("Запорожье", candidates.first())
+        assertTrue(candidates.contains("Запорожье"))
+    }
+
+    @Test
+    fun extractCityFromWeatherPhrase_ignoresForecastHorizonsAndExtractsRealCities() {
+        assertNull(AiAssistantManager.extractCityFromWeatherPhrase("покажи погоду на ближайшие три дня"))
+        assertNull(AiAssistantManager.extractCityFromWeatherPhrase("погода на ближайшие тр"))
+        assertNull(AiAssistantManager.extractCityFromWeatherPhrase("собрать почасовой прогноз погоды"))
+        assertNull(AiAssistantManager.extractCityFromWeatherPhrase("погода на неделю"))
+        assertNull(AiAssistantManager.extractCityFromWeatherPhrase("погода на завтра"))
+
+        assertEquals("Запорожье", AiAssistantManager.extractCityFromWeatherPhrase("погода в запорожье"))
+        assertEquals("Киев", AiAssistantManager.extractCityFromWeatherPhrase("покажи погоду в киеве"))
+        assertEquals("Львов", AiAssistantManager.extractCityFromWeatherPhrase("смени город на львов"))
+        assertEquals("Кривой Рог", AiAssistantManager.extractCityFromWeatherPhrase("какая погода в кривом роге"))
     }
 }

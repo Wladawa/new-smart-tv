@@ -289,7 +289,6 @@ sealed interface ActiveOverlay {
     data object SleepSettings : ActiveOverlay
     data object AggregatorCatalog : ActiveOverlay
     data object CityPicker : ActiveOverlay
-    data object HourlyWeather : ActiveOverlay
     data object WallpaperMode : ActiveOverlay
     data object IptvPlayer : ActiveOverlay
 
@@ -314,6 +313,9 @@ data class LauncherUiState(
     val weatherCity: String = "Kyiv",
     val weatherConditionTag: String = "clear",
     val weatherHourly: List<com.example.smarttvtuner.HourlyWeatherEntry> = emptyList(),
+    val isHourlyWeatherExpanded: Boolean = false,
+    val isHourlyWeatherLoading: Boolean = false,
+    val hourlyWeatherError: String? = null,
     val wallpaperUrl: String? = null,
     val wallpaperMode: String = "glass",
     val wallpaperModeLabel: String = "Атмосфера и Стекло (HD)",
@@ -342,7 +344,7 @@ data class LauncherUiState(
     val iptvCustomPlaylistUrl: String = "",
     val afrState: AfrConfigState = AfrConfigState(),
     val defaultLauncherState: DefaultLauncherState = DefaultLauncherState(),
-    val appVersionName: String = "1.8.8",
+    val appVersionName: String = "1.8.9",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

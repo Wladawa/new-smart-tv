@@ -191,7 +191,9 @@ class MainActivity : ComponentActivity() {
                     onMediaOpenOtherApp = viewModel::openMediaItemInOtherSource,
                     onMediaMarkWatched = viewModel::markMediaItemWatched,
                     onMediaRemove = viewModel::removeMediaItemFromHistory,
-                    onOpenHourlyWeather = viewModel::openHourlyWeather,
+                    onToggleHourlyWeather = viewModel::toggleHourlyWeather,
+                    onCloseHourlyWeather = viewModel::closeHourlyWeather,
+                    onRefreshHourlyWeather = viewModel::refreshHourlyWeather,
                     onOpenWeatherCity = viewModel::openCityPicker,
                     onOpenIptv = { viewModel.openIptvPlayer() },
                     onSelectIptvCategory = { catId -> viewModel.selectIptvCategory(catId, forceRefresh = false) },
@@ -382,7 +384,6 @@ class MainActivity : ComponentActivity() {
         is ActiveOverlay.SleepSettings -> "SleepSettings"
         is ActiveOverlay.AggregatorCatalog -> "AggregatorCatalog"
         is ActiveOverlay.CityPicker -> "CityPicker"
-        is ActiveOverlay.HourlyWeather -> "HourlyWeather"
         is ActiveOverlay.WallpaperMode -> "WallpaperMode"
         is ActiveOverlay.IptvPlayer -> "IptvPlayer"
         is ActiveOverlay.QrKeys -> "QrKeys"

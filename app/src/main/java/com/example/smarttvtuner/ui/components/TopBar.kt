@@ -69,11 +69,13 @@ fun LauncherTopBar(
     weatherTemp: String,
     weatherCity: String,
     weatherConditionTag: String,
+    isHourlyWeatherExpanded: Boolean = false,
     usbDrivesCount: Int,
     isNetworkOnline: Boolean,
     topBarEntryFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester,
     onWeatherClick: () -> Unit,
+    onWeatherLongClick: () -> Unit = {},
     onUsbClick: () -> Unit,
     onIptvClick: () -> Unit,
     onNextWallpaper: () -> Unit,
@@ -97,7 +99,20 @@ fun LauncherTopBar(
         // Виджет погоды без тёмной подложки в покое (подсветка только при фокусе)
         Surface(
             onClick = onWeatherClick,
-            modifier = Modifier.focusRequester(topBarEntryFocusRequester),
+            onLongClick = onWeatherLongClick,
+            modifier = Modifier
+                .focusRequester(topBarEntryFocusRequester)
+                .onPreviewKeyEvent { keyEvent ->
+                    if (
+                        keyEvent.type == KeyEventType.KeyDown &&
+                        keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU
+                    ) {
+                        onWeatherLongClick()
+                        true
+                    } else {
+                        false
+                    }
+                },
             shape = ClickableSurfaceDefaults.shape(WeatherChipShape),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = Color.Transparent,
@@ -123,7 +138,7 @@ fun LauncherTopBar(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = weatherTemp,
+                        text = "$weatherTemp ${if (isHourlyWeatherExpanded) "▴" else "▾"}",
                         style = WeatherTempStyle
                     )
                     Text(
