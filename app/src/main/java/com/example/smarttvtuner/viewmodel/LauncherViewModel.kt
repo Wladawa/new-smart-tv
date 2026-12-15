@@ -1225,6 +1225,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(activeOverlay = ActiveOverlay.CityPicker) }
     }
 
+    fun openHourlyWeather() {
+        onUserInteraction()
+        _uiState.update { it.copy(activeOverlay = ActiveOverlay.HourlyWeather) }
+        viewModelScope.launch { 
+            val info = envManager.fetchWeather(forceRefresh = false)
+            _uiState.update { it.copy(weatherHourly = info.hourly) }
+        }
+    }
+
     fun openWallpaperModePicker() {
         onUserInteraction()
         _uiState.update {

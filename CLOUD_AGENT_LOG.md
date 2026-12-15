@@ -11,3 +11,9 @@
 - **Release Notes:** - DeviceQuirks.kt: добавлен квирк QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY под TCL Google TV API 30+ - DeviceQuirksTest.kt: тест на проверку срабатывания квирка только на TCL 55C645 и неактивности на других устройствах - IptvPlayerHelpers.kt: добавлены computeReconnectBackoffMs и shouldResetAudioFoc
 - **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt,app/src/main/java/com/example/smarttvtuner/IptvPlayerHelpers.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/main/java/com/example/smarttvtuner/ui/components/IptvPlayerOverlay.kt,app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt,app/src/test/java/com/example/smarttvtuner/IptvPlayerHelpersTest.kt,
 
+## v1.8.7 (code 22) — Issue #10 (2026-12-15 05:06 UTC)
+- **Тип:** feature_ready
+- **Описание:** Реализовано получение почасового прогноза погоды через Open-Meteo API, добавлен новый оверлей HourlyWeatherOve
+- **Release Notes:** Добавлен почасовой прогноз погоды на 12 часов. Теперь при нажатии на виджет погоды открывается детальный список с температурой и иконками по часам. Оптимизировано потребление памяти за счет использования RGB_565 и отсутствия тяжелых анимаций.
+- **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/MainActivity.kt,app/src/main/java/com/example/smarttvtuner/WallpaperAndWeatherManager.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/main/java/com/example/smarttvtuner/ui/components/GlassOverlays.kt,app/src/main/java/com/example/smarttvtuner/viewmodel/LauncherViewModel.kt,
+

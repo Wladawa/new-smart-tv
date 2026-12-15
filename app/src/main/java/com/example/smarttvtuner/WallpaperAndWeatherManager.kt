@@ -7,10 +7,20 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 
 data class WeatherInfo(
     val city: String,
+    val temp: String,
+    val icon: String,
+    val conditionTag: String,
+    val hourly: List<HourlyWeatherEntry> = emptyList()
+)
+
+data class HourlyWeatherEntry(
+    val timeLabel: String,
     val temp: String,
     val icon: String,
     val conditionTag: String
@@ -410,16 +420,38 @@ class WallpaperAndWeatherManager(private val context: Context) {
                     } finally {
                         wConn.disconnect()
                     }
-                    val current = JSONObject(wText).getJSONObject("current_weather")
+                    val root = JSONObject(wText)
+                    val current = root.getJSONObject("current_weather")
                     val tempVal = Math.round(current.getDouble("temperature")).toInt()
                     val code = current.getInt("weathercode")
+                    val hourlyData = root.optJSONObject("hourly")
+                    val hourlyList = mutableListOf<HourlyWeatherEntry>()
+                    if (hourlyData != null) {
+                        val times = hourlyData.getJSONArray("time")
+                        val temps = hourlyData.getJSONArray("temperature_2m")
+                        val codes = hourlyData.getJSONArray("weathercode")
+                        val nowTs = System.currentTimeMillis() / 1000
+                        var count = 0
+                        for (i in 0 until times.length()) {
+                            val t = times.getLong(i)
+                            if (t >= nowTs - 3600 && count < 12) {
+                                val hTemp = Math.round(temps.getDouble(i)).toInt()
+                                val hCode = codes.getInt(i)
+                                val (hIcon, hTag) = mapWeatherCode(hCode)
+                                val hTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date(t * 1000))
+                                hourlyList.add(HourlyWeatherEntry(hTime, "${if(hTemp>0)"+" else ""}$hTemp°C", hIcon, hTag))
+                                count++
+                            }
+                        }
+                    }
                     val sign = if (tempVal > 0) "+" else ""
                     val (icon, tag) = mapWeatherCode(code)
                     val info = WeatherInfo(
                         city = requestedCity,
                         temp = "$sign$tempVal°C",
                         icon = icon,
-                        conditionTag = tag
+                        conditionTag = tag,
+                        hourly = hourlyList
                     )
                     saveCachedWeather(info, savedLat, savedLon)
                     return@withContext info
@@ -449,7 +481,7 @@ class WallpaperAndWeatherManager(private val context: Context) {
                         val lon = loc.getDouble("longitude")
                         val displayCity = loc.optString("name", candidate).ifBlank { candidate }
 
-                        val wUrl = URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true")
+                        val wUrl = URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current_weather=true&hourly=temperature_2m,weathercode&timeformat=unixtime")
                         val wConn = (wUrl.openConnection() as HttpURLConnection).apply {
                             connectTimeout = 7000
                             readTimeout = 7000

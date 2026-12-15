@@ -446,6 +446,13 @@ fun GlassOverlayHost(
                 onDismiss = onDismiss
             )
 
+            is ActiveOverlay.HourlyWeather -> HourlyWeatherOverlay(
+                city = state.weatherCity,
+                hourly = state.weatherHourly,
+                onOpenCityPicker = onOpenCityPicker,
+                onDismiss = onDismiss
+            )
+
             is ActiveOverlay.WallpaperMode -> WallpaperModeOverlay(
                 currentMode = state.wallpaperMode,
                 onPrevWallpaper = onPrevWallpaper,
@@ -1550,4 +1557,54 @@ private fun formatSleepDate(): String {
     val ruLocale = Locale.forLanguageTag("ru-RU")
     val raw = SimpleDateFormat("EEEE, d MMMM", ruLocale).format(Date())
     return raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase(ruLocale) else it.toString() }
+}
+
+@Composable
+private fun HourlyWeatherOverlay(
+    city: String,
+    hourly: List<com.example.smarttvtuner.HourlyWeatherEntry>,
+    onOpenCityPicker: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    GlassPanelContainer(
+        title = "Прогноз по часам",
+        subtitle = city,
+        maxWidthDp = 580
+    ) {
+        if (hourly.isEmpty()) {
+            Text(
+                "Загрузка прогноза...",
+                color = Color.Gray,
+                modifier = Modifier.padding(20.dp)
+            )
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth().focusRequester(firstFocus).focusable()
+            ) {
+                items(hourly) { item ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(item.timeLabel, color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        WeatherVectorIcon(conditionTag = item.conditionTag, modifier = Modifier.size(36.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(item.temp, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            GlassActionButton(text = "ИЗМЕНИТЬ ГОРОД", onClick = onOpenCityPicker)
+            Spacer(modifier = Modifier.width(8.dp))
+            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+        }
+    }
 }
