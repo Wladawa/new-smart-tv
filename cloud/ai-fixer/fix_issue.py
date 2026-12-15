@@ -62,8 +62,8 @@ MAX_FILES_PER_FIX = 5
 MAX_CHANGED_LINES = 280
 MAX_FILES_PER_FEATURE = 8
 MAX_CHANGED_LINES_FEATURE = 450
-MAX_CHARS_PER_FILE = 24_000
-MAX_TOTAL_CONTEXT_CHARS = 125_000
+MAX_CHARS_PER_FILE = 30_000
+MAX_TOTAL_CONTEXT_CHARS = 140_000
 DEVICE_QUIRKS_PATH = "app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt"
 DEVICE_QUIRKS_TEST_PATH = "app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt"
 CORE_UI_WIRING_FILES = (
@@ -476,30 +476,54 @@ def build_smart_file_context(text: str, keywords: list[str], max_chars: int = MA
     if n == 0:
         return norm
 
-    head_end = min(85, n)
-    tail_start = max(head_end, n - 85)
+    head_end = min(75, n)
+    tail_start = max(head_end, n - 75)
     head_chunk = "\n".join(lines[:head_end])
     tail_chunk = "\n".join(lines[tail_start:]) if tail_start < n else ""
     middle_budget = max(0, max_chars - len(head_chunk) - len(tail_chunk) - 1200)
 
-    middle_intervals: list[tuple[int, int]] = []
+    merged: list[list[int]] = []
     kws = [k.strip().lower() for k in keywords if len(k.strip()) >= 3]
     if kws and tail_start > head_end and middle_budget > 300:
+        kw_freq: dict[str, int] = {k: 0 for k in kws}
+        line_hits: list[tuple[int, list[str]]] = []
         for idx in range(head_end, tail_start):
             low = lines[idx].lower()
-            if any(k in low for k in kws):
-                a = max(head_end, idx - 25)
-                b = min(tail_start, idx + 30)
-                if b > a:
-                    middle_intervals.append((a, b))
-
-    middle_intervals.sort()
-    merged: list[list[int]] = []
-    for a, b in middle_intervals:
-        if not merged or a > merged[-1][1] + 5:
-            merged.append([a, b])
-        else:
-            merged[-1][1] = max(merged[-1][1], b)
+            matched_here = [k for k in kws if k in low]
+            if matched_here:
+                line_hits.append((idx, matched_here))
+                for k in matched_here:
+                    kw_freq[k] += 1
+        raw_intervals: list[tuple[int, int, float]] = []
+        for idx, matched_here in line_hits:
+            score = sum(100.0 / max(1, kw_freq[k]) for k in matched_here)
+            a = max(head_end, idx - 12)
+            b = min(tail_start, idx + 16)
+            if b > a:
+                raw_intervals.append((a, b, score))
+        raw_intervals.sort(key=lambda item: (item[0], item[1]))
+        merged_scored: list[list] = []
+        for a, b, sc in raw_intervals:
+            if not merged_scored or a > merged_scored[-1][1] + 4:
+                merged_scored.append([a, b, sc])
+            else:
+                merged_scored[-1][1] = max(merged_scored[-1][1], b)
+                merged_scored[-1][2] = max(merged_scored[-1][2], sc)
+        # Отбираем сначала редкие/точные совпадения по IDF, чтобы ранние частые токены не вытесняли поздние функции
+        merged_scored.sort(key=lambda item: (-item[2], item[0]))
+        picked: list[list[int]] = []
+        est_used = 0
+        for a, b, _ in merged_scored:
+            chunk_len = sum(len(lines[i]) + 1 for i in range(a, b)) + 140
+            if est_used + chunk_len <= middle_budget:
+                picked.append([a, b])
+                est_used += chunk_len
+        picked.sort()
+        for a, b in picked:
+            if not merged or a > merged[-1][1]:
+                merged.append([a, b])
+            else:
+                merged[-1][1] = max(merged[-1][1], b)
 
     parts: list[str] = [head_chunk]
     used_mid = 0
@@ -829,13 +853,29 @@ def _fuzzy_line_block_replace(content: str, search: str, replace: str, rel: str)
     if len(matches) > 1:
         return False, content, f"Фрагмент search неоднозначен при нечётком поиске ({len(matches)} совпадений) в {rel}"
 
-    anchor = max(s_non_empty, key=len)[:48]
-    hint_lines = [
-        f"L{idx + 1}: {ln.strip()[:120]}"
-        for idx, ln in enumerate(file_lines)
-        if anchor and anchor[:24] in ln
-    ][:4]
-    hint_suffix = f" Возможные строки: {'; '.join(hint_lines)}" if hint_lines else f" Всего строк в файле: {len(file_lines)}."
+    anchors = [s_non_empty[0][:24], max(s_non_empty, key=len)[:24]]
+    hint_indices: list[int] = []
+    for anc in anchors:
+        if len(anc) < 8:
+            continue
+        for idx, ln in enumerate(file_lines):
+            if anc in ln and idx not in hint_indices:
+                hint_indices.append(idx)
+                if len(hint_indices) >= 2:
+                    break
+        if hint_indices:
+            break
+    if hint_indices:
+        best_idx = hint_indices[0]
+        win_a = max(0, best_idx - 4)
+        win_b = min(len(file_lines), best_idx + 24)
+        real_block = "".join(file_lines[win_a:win_b]).rstrip()
+        hint_suffix = (
+            f"\nРеальный фрагмент в {rel} (строки {win_a + 1}..{win_b}, скопируй search ТОЧНО отсюда):\n"
+            f"```kotlin\n{real_block}\n```"
+        )
+    else:
+        hint_suffix = f" Всего строк в файле: {len(file_lines)}."
     search_preview = repr(search.strip()[:100])
     return False, content, f"Фрагмент search не найден в {rel} (search={search_preview}).{hint_suffix}"
 
