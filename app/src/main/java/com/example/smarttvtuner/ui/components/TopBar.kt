@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -84,6 +85,7 @@ fun LauncherTopBar(
     onConnectivityClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onSleepClick: () -> Unit,
+    onHintChange: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -102,6 +104,11 @@ fun LauncherTopBar(
             onLongClick = onWeatherLongClick,
             modifier = Modifier
                 .focusRequester(topBarEntryFocusRequester)
+                .onFocusChanged {
+                    if (it.isFocused) {
+                        onHintChange("OK — почасовой прогноз  ·  Долгое OK / Меню — сменить город")
+                    }
+                }
                 .onPreviewKeyEvent { keyEvent ->
                     if (
                         keyEvent.type == KeyEventType.KeyDown &&
@@ -158,6 +165,9 @@ fun LauncherTopBar(
             if (usbDrivesCount > 0) {
                 Surface(
                     onClick = onUsbClick,
+                    modifier = Modifier.onFocusChanged {
+                        if (it.isFocused) onHintChange("OK — открыть файлы с USB-накопителя")
+                    },
                     shape = ClickableSurfaceDefaults.shape(WeatherChipShape),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color(0x440EA5E9),
@@ -181,19 +191,49 @@ fun LauncherTopBar(
                     )
                 }
             }
-            TopBarActionIcon(iconKey = "iptv", onClick = onIptvClick)
+            TopBarActionIcon(
+                iconKey = "iptv",
+                label = "ТВ",
+                hint = "OK — бесплатное встроенное ТВ и ваши плейлисты",
+                onFocusedHint = onHintChange,
+                onClick = onIptvClick
+            )
             TopBarActionIcon(
                 iconKey = "wallpaper",
+                label = "Обои",
+                hint = "OK — следующие обои  ·  Долгое OK — выбрать коллекцию",
+                onFocusedHint = onHintChange,
                 onClick = onNextWallpaper,
                 onLongClick = onOpenWallpaperModes
             )
-            TopBarActionIcon(iconKey = "ai", onClick = onAiClick)
+            TopBarActionIcon(
+                iconKey = "ai",
+                label = "Поиск кино",
+                hint = "OK — голосовой поиск фильмов и помощник",
+                onFocusedHint = onHintChange,
+                onClick = onAiClick
+            )
             TopBarActionIcon(
                 iconKey = if (isNetworkOnline) "wifi" else "wifi_off",
+                label = "Сеть",
+                hint = "OK — Wi-Fi, Bluetooth и внешний вид рабочего стола",
+                onFocusedHint = onHintChange,
                 onClick = onConnectivityClick
             )
-            TopBarActionIcon(iconKey = "settings", onClick = onSettingsClick)
-            TopBarActionIcon(iconKey = "sleep", onClick = onSleepClick)
+            TopBarActionIcon(
+                iconKey = "settings",
+                label = "Настройки",
+                hint = "OK — установка кинотеатров, обои, главный экран и обновления",
+                onFocusedHint = onHintChange,
+                onClick = onSettingsClick
+            )
+            TopBarActionIcon(
+                iconKey = "sleep",
+                label = "Сон",
+                hint = "OK — ночные часы и выключение экрана",
+                onFocusedHint = onHintChange,
+                onClick = onSleepClick
+            )
             GlowingClock(modifier = Modifier.padding(start = 10.dp, end = 4.dp))
         }
     }
@@ -203,25 +243,35 @@ fun LauncherTopBar(
 @Composable
 private fun TopBarActionIcon(
     iconKey: String,
+    label: String,
+    hint: String,
+    onFocusedHint: (String) -> Unit,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    var isFocused by remember { mutableStateOf(false) }
+    val pillShape = RoundedCornerShape(24.dp)
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.onPreviewKeyEvent { keyEvent ->
-            if (
-                onLongClick != null &&
-                keyEvent.type == KeyEventType.KeyDown &&
-                keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU
-            ) {
-                onLongClick()
-                true
-            } else {
-                false
+        modifier = Modifier
+            .onFocusChanged {
+                isFocused = it.isFocused
+                if (it.isFocused) onFocusedHint(hint)
             }
-        },
-        shape = ClickableSurfaceDefaults.shape(CircleShape),
+            .onPreviewKeyEvent { keyEvent ->
+                if (
+                    onLongClick != null &&
+                    keyEvent.type == KeyEventType.KeyDown &&
+                    keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_MENU
+                ) {
+                    onLongClick()
+                    true
+                } else {
+                    false
+                }
+            },
+        shape = ClickableSurfaceDefaults.shape(if (isFocused) pillShape else CircleShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             focusedContainerColor = GlassColors.ChipFocused,
@@ -231,18 +281,39 @@ private fun TopBarActionIcon(
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = CircleShape)
+            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = pillShape)
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f)
     ) {
-        Box(
-            modifier = Modifier.size(48.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            TopBarVectorIcon(
-                iconKey = iconKey,
-                modifier = Modifier.size(30.dp)
-            )
+        if (isFocused) {
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TopBarVectorIcon(
+                    iconKey = iconKey,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TopBarVectorIcon(
+                    iconKey = iconKey,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
         }
     }
 }

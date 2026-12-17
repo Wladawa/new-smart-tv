@@ -3,6 +3,7 @@ package com.example.smarttvtuner.ui.components
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
@@ -51,9 +54,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.example.smarttvtuner.DesktopPersonalizationConfig
 import com.example.smarttvtuner.model.FocusTargetEvent
@@ -94,6 +102,7 @@ fun ShelvesDrawer(
     onContinueItemClick: (WatchHistoryItem) -> Unit,
     onContinueItemLongClick: (WatchHistoryItem) -> Unit,
     onOpenMovieSearch: () -> Unit,
+    onHintChange: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val recsFocusRequester = remember { FocusRequester() }
@@ -116,6 +125,7 @@ fun ShelvesDrawer(
     val mediaItemRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val allItemRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val emptyRecsRequester = remember { FocusRequester() }
+    val genreTileRequester = remember { FocusRequester() }
     val emptyHistoryRequester = remember { FocusRequester() }
     val emptyContinueRequester = remember { FocusRequester() }
 
@@ -184,6 +194,16 @@ fun ShelvesDrawer(
         if (activeLowerShelf != shelf) {
             activeLowerShelf = shelf
         }
+        onHintChange(
+            when (shelf) {
+                ShelfType.FAVORITES -> "OK — открыть  ·  Долгое OK — переместить или скрыть  ·  ▼ — фильмы и приложения"
+                ShelfType.RECOMMENDATIONS -> "OK — открыть фильм  ·  Долгое OK — выбрать кинотеатр  ·  Первая плитка «Жанр» — сменить"
+                ShelfType.HISTORY -> "OK — продолжить  ·  Долгое OK — выбрать другой плеер или убрать"
+                ShelfType.CONTINUE_WATCHING -> "OK — следующая серия  ·  Долгое OK — управление сериалом"
+                ShelfType.MEDIA -> "OK — открыть кинотеатр  ·  Долгое OK — закрепить в Избранное"
+                ShelfType.ALL -> "OK — запустить  ·  Долгое OK — Избранное, скрыть или удалить"
+            }
+        )
     }
 
     fun triggerGenreCycleLeft() {
@@ -208,10 +228,8 @@ fun ShelvesDrawer(
         if (genreSwitchTick > 0 && isExpanded && activeLowerShelf == ShelfType.RECOMMENDATIONS) {
             recsListState.scrollToItem(0)
             delay(45)
-            val firstMovie = lampaRecommendations.firstOrNull()
-            if (firstMovie != null) {
-                val key = "rec_${lampaSelectedGenreId}_${firstMovie.mediaType}_${firstMovie.tmdbId}"
-                runCatching { recsItemRequesters[key]?.requestFocus() }
+            if (lampaRecommendations.isNotEmpty()) {
+                runCatching { genreTileRequester.requestFocus() }
                     .onFailure { runCatching { recsFocusRequester.requestFocus() } }
             } else {
                 runCatching { emptyRecsRequester.requestFocus() }
@@ -406,6 +424,7 @@ fun ShelvesDrawer(
                         if (isExpanded) {
                             activeLowerShelf = firstLowerShelf
                         }
+                        onHintChange("OK — открыть  ·  Долгое OK — переместить или скрыть  ·  ▲ — верхняя панель")
                     },
                     modifier = Modifier.focusRequester(itemRequester)
                 )
@@ -539,7 +558,7 @@ fun ShelvesDrawer(
                                         val genreName = activeGenre?.let { "${it.emoji} ${it.label}" } ?: "LAMPA"
                                         EmptyMediaShelfCard(
                                             title = if (lampaRecsLoading) "⏳ Загрузка «$genreName»..." else "🎬 Рекомендации «$genreName»",
-                                            subtitle = "Нажмите ◀ на пульте, чтобы переключить жанр, или OK для поиска кино",
+                                            subtitle = "Нажмите OK или ◀ на пульте, чтобы сменить жанр",
                                             onClick = { triggerGenreCycleLeft() },
                                             onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
                                             modifier = Modifier
@@ -558,6 +577,61 @@ fun ShelvesDrawer(
                                         )
                                     }
                                 } else {
+                                    item(key = "lampa_genre_picker_tile", contentType = "lampa_genre_tile") {
+                                        val genreShape = RoundedCornerShape(13.dp)
+                                        Surface(
+                                            onClick = { triggerGenreCycleLeft() },
+                                            modifier = Modifier
+                                                .width(108.dp)
+                                                .height(142.dp)
+                                                .focusRequester(genreTileRequester)
+                                                .onFocusChanged { if (it.isFocused) selectLowerShelf(ShelfType.RECOMMENDATIONS) },
+                                            shape = ClickableSurfaceDefaults.shape(genreShape),
+                                            colors = ClickableSurfaceDefaults.colors(
+                                                containerColor = Color(0x4A0F172A),
+                                                focusedContainerColor = Color(0xAA2563EB),
+                                                pressedContainerColor = Color(0xCC2563EB),
+                                                contentColor = Color.White,
+                                                focusedContentColor = Color.White
+                                            ),
+                                            border = ClickableSurfaceDefaults.border(
+                                                border = Border(BorderStroke(1.dp, Color(0x6638BDF8)), shape = genreShape),
+                                                focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = genreShape)
+                                            ),
+                                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = activeGenre?.emoji ?: "🎭",
+                                                    fontSize = 26.sp
+                                                )
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = activeGenre?.label ?: "Жанр",
+                                                    color = Color.White,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = "OK · сменить",
+                                                    color = Color(0xFF7DD3FC),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
+                                    }
                                     itemsIndexed(
                                         items = lampaRecommendations,
                                         key = { _, movie -> "rec_${lampaSelectedGenreId}_${movie.mediaType}_${movie.tmdbId}" },
@@ -570,7 +644,10 @@ fun ShelvesDrawer(
                                             isFirstInRow = index == 0,
                                             onClick = { onLampaRecClick(movie) },
                                             onLongClick = { onLampaRecLongClick(movie) },
-                                            onLeftAtFirstItem = { triggerGenreCycleLeft() },
+                                            onLeftAtFirstItem = {
+                                                runCatching { genreTileRequester.requestFocus() }
+                                                    .onFailure { triggerGenreCycleLeft() }
+                                            },
                                             onFocused = { selectLowerShelf(ShelfType.RECOMMENDATIONS) },
                                             modifier = Modifier.focusRequester(req)
                                         )

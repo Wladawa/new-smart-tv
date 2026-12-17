@@ -382,12 +382,18 @@ private fun MoviePosterCard(
 fun MovieSourcePickerOverlay(
     movie: MovieSearchResult,
     onSelectSource: (MovieAggregatorApp) -> Unit,
+    isInstallingLampa: Boolean = false,
+    onQuickInstallLampa: () -> Unit = {},
     onBackToPosters: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val firstSourceFocus = remember { FocusRequester() }
     val shape = RoundedCornerShape(18.dp)
+    val hasFreeCinema = remember(movie.sources) {
+        val cinemaIds = setOf("lampa", "viewbox", "num", "lazymedia", "hdvb", "hdvb_alfa", "cloudstream")
+        movie.sources.any { it.id in cinemaIds }
+    }
 
     LaunchedEffect(movie.tmdbId) {
         delay(60)
@@ -535,6 +541,44 @@ fun MovieSourcePickerOverlay(
                             )
                         }
                     }
+                }
+            }
+
+            if (!hasFreeCinema) {
+                if (movie.sources.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                val installShape = RoundedCornerShape(12.dp)
+                Surface(
+                    onClick = onQuickInstallLampa,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (movie.sources.isEmpty()) Modifier.focusRequester(firstSourceFocus) else Modifier),
+                    shape = ClickableSurfaceDefaults.shape(installShape),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = Color(0x440EA5E9),
+                        focusedContainerColor = Color(0xCC0284C7),
+                        pressedContainerColor = Color(0xFF0284C7),
+                        contentColor = Color.White,
+                        focusedContentColor = Color.White
+                    ),
+                    border = ClickableSurfaceDefaults.border(
+                        border = Border(BorderStroke(1.dp, Color(0x8838BDF8)), shape = installShape),
+                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = installShape)
+                    ),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+                ) {
+                    Text(
+                        text = if (isInstallingLampa) {
+                            "⏳ Устанавливаю Lampa и настройки..."
+                        } else {
+                            "⬇️ Установить Lampa в 1 клик (бесплатно)"
+                        },
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
             }
 

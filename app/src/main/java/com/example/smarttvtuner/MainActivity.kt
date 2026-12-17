@@ -111,10 +111,10 @@ class MainActivity : ComponentActivity() {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val spoken = matches?.firstOrNull()?.trim()
             if (!spoken.isNullOrEmpty()) {
-                if (viewModel.uiState.value.activeOverlay is ActiveOverlay.ReportIssue) {
-                    viewModel.onBugReportVoiceResult(spoken)
-                } else {
-                    viewModel.handleUserAiQuery(spoken)
+                when (viewModel.uiState.value.activeOverlay) {
+                    is ActiveOverlay.ReportIssue -> viewModel.onBugReportVoiceResult(spoken)
+                    is ActiveOverlay.CityPicker -> viewModel.onCityVoiceResult(spoken)
+                    else -> viewModel.handleUserAiQuery(spoken)
                 }
                 return@registerForActivityResult
             }
@@ -283,7 +283,19 @@ class MainActivity : ComponentActivity() {
                     onSelectCity = viewModel::saveWeatherCity,
                     onSelectWallpaperMode = viewModel::setWallpaperMode,
                     onSetSleepTimeout = viewModel::setSleepTimeoutMin,
-                    onSetSleepClockDuration = viewModel::setSleepClockDurationMin
+                    onSetSleepClockDuration = viewModel::setSleepClockDurationMin,
+                    onOpenAdvancedSettings = viewModel::openAdvancedSettings,
+                    onOpenWhatsNew = { viewModel.openWhatsNew() },
+                    onDismissWhatsNew = viewModel::dismissWhatsNew,
+                    onOpenWelcomeWizard = viewModel::openWelcomeWizard,
+                    onFinishWelcomeWizard = viewModel::finishWelcomeWizard,
+                    onQuickInstallLampa = viewModel::quickInstallLampa,
+                    onQuickInstallSmartTube = viewModel::quickInstallSmartTube,
+                    onAutoDetectCity = viewModel::autoDetectWeatherCityNow,
+                    onVoicePickCity = {
+                        viewModel.startCityVoicePick()
+                        handleForegroundVoiceKey()
+                    }
                 )
             }
         }
@@ -373,6 +385,9 @@ class MainActivity : ComponentActivity() {
         is ActiveOverlay.MovieSourcePicker -> "MovieSourcePicker"
         is ActiveOverlay.MediaItemMenu -> "MediaItemMenu"
         is ActiveOverlay.Settings -> "Settings"
+        is ActiveOverlay.AdvancedSettings -> "AdvancedSettings"
+        is ActiveOverlay.WelcomeWizard -> "WelcomeWizard"
+        is ActiveOverlay.WhatsNew -> "WhatsNew"
         is ActiveOverlay.DefaultLauncherSetup -> "DefaultLauncherSetup"
         is ActiveOverlay.AfrSettings -> "AfrSettings"
         is ActiveOverlay.RemoteButtons -> "RemoteButtons"
@@ -614,10 +629,10 @@ class MainActivity : ComponentActivity() {
                                 // ВСЕГДА закрываем и уничтожаем SpeechRecognizer сразу после получения фразы!
                                 stopDirectSpeech()
                                 if (!spoken.isNullOrEmpty()) {
-                                    if (viewModel.uiState.value.activeOverlay is ActiveOverlay.ReportIssue) {
-                                        viewModel.onBugReportVoiceResult(spoken)
-                                    } else {
-                                        viewModel.handleUserAiQuery(spoken)
+                                    when (viewModel.uiState.value.activeOverlay) {
+                                        is ActiveOverlay.ReportIssue -> viewModel.onBugReportVoiceResult(spoken)
+                                        is ActiveOverlay.CityPicker -> viewModel.onCityVoiceResult(spoken)
+                                        else -> viewModel.handleUserAiQuery(spoken)
                                     }
                                 } else {
                                     viewModel.updateSpeechUi("⚠️ Не удалось распознать речь.", listening = false)

@@ -1842,6 +1842,20 @@ class AiAssistantManager(
             if (conversationHistory.isNotEmpty() && conversationHistory.last().role == "user") {
                 conversationHistory.removeAt(conversationHistory.size - 1)
             }
+            val words = lowerPrompt.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (!isGeneralKnowledgeQuery(lowerPrompt) && words.size in 1..6) {
+                val fallbackMovies = searchTmdbMovies(userPrompt.trim(), maxResults = 8)
+                if (fallbackMovies.isNotEmpty()) {
+                    lastTurnWasMovie = true
+                    return AiActionResult(
+                        sourceLabel = "Каталог кино",
+                        replyText = "Нашёл по названию в каталоге — выберите постер:",
+                        movieResults = fallbackMovies,
+                        directActionExecuted = false,
+                        expectFollowUpVoice = false
+                    )
+                }
+            }
         } else {
             lastTurnWasMovie = isMovieQuery
             conversationHistory.add(ChatTurn("model", replyText))

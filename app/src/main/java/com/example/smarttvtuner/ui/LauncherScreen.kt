@@ -24,7 +24,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +42,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -167,12 +171,24 @@ fun LauncherScreen(
     onSelectCity: (String) -> Unit,
     onSelectWallpaperMode: (String, String) -> Unit,
     onSetSleepTimeout: (Int) -> Unit,
-    onSetSleepClockDuration: (Int) -> Unit
+    onSetSleepClockDuration: (Int) -> Unit,
+    onOpenAdvancedSettings: () -> Unit,
+    onOpenWhatsNew: () -> Unit,
+    onDismissWhatsNew: () -> Unit,
+    onOpenWelcomeWizard: () -> Unit,
+    onFinishWelcomeWizard: () -> Unit,
+    onQuickInstallLampa: () -> Unit,
+    onQuickInstallSmartTube: () -> Unit,
+    onAutoDetectCity: () -> Unit,
+    onVoicePickCity: () -> Unit
 ) {
     val context = LocalContext.current
     val topBarFocusRequester = remember { FocusRequester() }
     val hourlyWeatherFocusRequester = remember { FocusRequester() }
     val favoritesFocusRequester = remember { FocusRequester() }
+    var remoteHintText by remember {
+        mutableStateOf("OK — открыть  ·  Долгое OK — меню карточки  ·  ▲ — ТВ, погода и поиск")
+    }
 
     LaunchedEffect(state.isHourlyWeatherExpanded) {
         if (state.isHourlyWeatherExpanded) {
@@ -279,7 +295,7 @@ fun LauncherScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 28.dp, top = 20.dp, end = 28.dp, bottom = 14.dp)
+                    .padding(start = 28.dp, top = 20.dp, end = 28.dp, bottom = 32.dp)
             ) {
                 LauncherTopBar(
                     weatherTemp = state.weatherTemp,
@@ -299,7 +315,8 @@ fun LauncherScreen(
                     onAiClick = onOpenAiAssistant,
                     onConnectivityClick = onOpenQuickConnectivity,
                     onSettingsClick = onOpenSettings,
-                    onSleepClick = { onSleepModeChange(true) }
+                    onSleepClick = { onSleepModeChange(true) },
+                    onHintChange = { remoteHintText = it }
                 )
 
                 AnimatedVisibility(
@@ -352,7 +369,28 @@ fun LauncherScreen(
                     onHistoryItemLongClick = onHistoryItemLongClick,
                     onContinueItemClick = onContinueItemClick,
                     onContinueItemLongClick = onContinueItemLongClick,
-                    onOpenMovieSearch = onOpenAiAssistant
+                    onOpenMovieSearch = onOpenAiAssistant,
+                    onHintChange = { remoteHintText = it }
+                )
+            }
+        }
+
+        // Ненавязчивая 1-строчная подсказка кнопок пульта у нижнего края
+        if (!state.isSleepMode && state.activeOverlay is ActiveOverlay.None) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 32.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x52090D16))
+                    .padding(horizontal = 12.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = remoteHintText,
+                    color = Color(0xBAE2E8F0),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -459,7 +497,16 @@ fun LauncherScreen(
             onPrevWallpaper = onPrevWallpaper,
             onSetSleepTimeout = onSetSleepTimeout,
             onSetSleepClockDuration = onSetSleepClockDuration,
-            onPreviewSleepNow = { onSleepModeChange(true) }
+            onPreviewSleepNow = { onSleepModeChange(true) },
+            onOpenAdvancedSettings = onOpenAdvancedSettings,
+            onOpenWhatsNew = onOpenWhatsNew,
+            onDismissWhatsNew = onDismissWhatsNew,
+            onOpenWelcomeWizard = onOpenWelcomeWizard,
+            onFinishWelcomeWizard = onFinishWelcomeWizard,
+            onQuickInstallLampa = onQuickInstallLampa,
+            onQuickInstallSmartTube = onQuickInstallSmartTube,
+            onAutoDetectCity = onAutoDetectCity,
+            onVoicePickCity = onVoicePickCity
         )
 
         // 4. Полноэкранный встроенный IPTV-плеер (Media3 ExoPlayer + нативный AFR)

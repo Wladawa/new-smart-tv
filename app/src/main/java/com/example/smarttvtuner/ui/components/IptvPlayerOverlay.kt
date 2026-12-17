@@ -154,6 +154,8 @@ fun IptvPlayerOverlay(
 
     var isBuffering by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
+    var consecutiveAutoSkips by remember { mutableIntStateOf(0) }
+    var autoSkipSecondsLeft by remember { mutableIntStateOf(0) }
     var videoQualityTag by remember { mutableStateOf("") }
     var afrBadgeTag by remember { mutableStateOf("") }
     var detectedVideoFps by remember { mutableFloatStateOf(0f) }
@@ -291,6 +293,7 @@ fun IptvPlayerOverlay(
                     playbackError = null
                     autoReconnectAttempt = 0
                     isAutoReconnecting = false
+                    consecutiveAutoSkips = 0
                     extractMediaTracks(exoPlayer.currentTracks)
                     val fps = extractSelectedVideoFps(exoPlayer.currentTracks)
                     if (fps > 1f) detectedVideoFps = fps
@@ -356,6 +359,21 @@ fun IptvPlayerOverlay(
             exoPlayer.removeListener(listener)
             exoPlayer.stop()
             exoPlayer.release()
+        }
+    }
+
+    // Умный автопропуск мёртвых каналов (до 3 подряд через 5 с), чтобы зритель не застревал на ошибке
+    LaunchedEffect(playbackError, isGuideOpen, currentChannel?.id) {
+        if (playbackError != null && !isGuideOpen && consecutiveAutoSkips < 3) {
+            for (sec in 5 downTo 1) {
+                autoSkipSecondsLeft = sec
+                delay(1_000L)
+            }
+            autoSkipSecondsLeft = 0
+            consecutiveAutoSkips += 1
+            onStepChannel(+1)
+        } else {
+            autoSkipSecondsLeft = 0
         }
     }
 
@@ -879,6 +897,15 @@ fun IptvPlayerOverlay(
                     color = Color(0xFFFCA5A5),
                     fontSize = 14.sp
                 )
+                if (autoSkipSecondsLeft > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "⏭ Автопереключение на следующий канал через $autoSkipSecondsLeft с...",
+                        color = Color(0xFF7DD3FC),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Spacer(modifier = Modifier.height(16.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -887,7 +914,10 @@ fun IptvPlayerOverlay(
                     IptvGlassButton(
                         text = "⏭ Следующий",
                         isAccent = true,
-                        onClick = { onStepChannel(+1) },
+                        onClick = {
+                            consecutiveAutoSkips = 0
+                            onStepChannel(+1)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(errorNextFocus)
@@ -899,7 +929,10 @@ fun IptvPlayerOverlay(
                     )
                     IptvGlassButton(
                         text = "🔄 Повтор",
-                        onClick = { retryTick++ },
+                        onClick = {
+                            consecutiveAutoSkips = 0
+                            retryTick++
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }

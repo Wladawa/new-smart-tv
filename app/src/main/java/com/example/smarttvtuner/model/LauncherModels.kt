@@ -278,6 +278,9 @@ sealed interface ActiveOverlay {
     ) : ActiveOverlay
 
     data object Settings : ActiveOverlay
+    data object AdvancedSettings : ActiveOverlay
+    data object WelcomeWizard : ActiveOverlay
+    data object WhatsNew : ActiveOverlay
     data object DefaultLauncherSetup : ActiveOverlay
     data object AfrSettings : ActiveOverlay
     data object RemoteButtons : ActiveOverlay
@@ -344,7 +347,11 @@ data class LauncherUiState(
     val iptvCustomPlaylistUrl: String = "",
     val afrState: AfrConfigState = AfrConfigState(),
     val defaultLauncherState: DefaultLauncherState = DefaultLauncherState(),
-    val appVersionName: String = "1.8.9",
+    val whatsNewRelease: com.example.smarttvtuner.WhatsNewRelease? = null,
+    val isLampaInstalled: Boolean = false,
+    val isSmartTubeInstalled: Boolean = false,
+    val isCityVoiceListening: Boolean = false,
+    val appVersionName: String = "1.9.0",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

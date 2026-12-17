@@ -162,7 +162,16 @@ fun GlassOverlayHost(
     onPrevWallpaper: () -> Unit,
     onSetSleepTimeout: (Int) -> Unit,
     onSetSleepClockDuration: (Int) -> Unit,
-    onPreviewSleepNow: () -> Unit
+    onPreviewSleepNow: () -> Unit,
+    onOpenAdvancedSettings: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
+    onDismissWhatsNew: () -> Unit = {},
+    onOpenWelcomeWizard: () -> Unit = {},
+    onFinishWelcomeWizard: () -> Unit = {},
+    onQuickInstallLampa: () -> Unit = {},
+    onQuickInstallSmartTube: () -> Unit = {},
+    onAutoDetectCity: () -> Unit = {},
+    onVoicePickCity: () -> Unit = {}
 ) {
     val overlay = state.activeOverlay
     if (overlay is ActiveOverlay.None || overlay is ActiveOverlay.IptvPlayer) return
@@ -177,7 +186,10 @@ fun GlassOverlayHost(
         onDismissRequest = {
             when (overlay) {
                 is ActiveOverlay.MovieSourcePicker -> onBackToPosters()
+                is ActiveOverlay.WhatsNew -> onDismissWhatsNew()
+                is ActiveOverlay.WelcomeWizard -> onFinishWelcomeWizard()
                 is ActiveOverlay.UserGuide,
+                is ActiveOverlay.AdvancedSettings,
                 is ActiveOverlay.AfrSettings,
                 is ActiveOverlay.RemoteButtons,
                 is ActiveOverlay.DesktopPersonalization,
@@ -273,6 +285,8 @@ fun GlassOverlayHost(
             is ActiveOverlay.MovieSourcePicker -> MovieSourcePickerOverlay(
                 movie = overlay.movie,
                 onSelectSource = { src -> onSelectMovieSource(overlay.movie, src) },
+                isInstallingLampa = state.installingAggregatorId == "lampa",
+                onQuickInstallLampa = onQuickInstallLampa,
                 onBackToPosters = onBackToPosters,
                 onDismiss = onDismiss
             )
@@ -295,37 +309,78 @@ fun GlassOverlayHost(
             is ActiveOverlay.Settings -> SettingsOverlay(
                 wallpaperModeLabel = state.wallpaperModeLabel,
                 sleepTimeoutMin = state.sleepTimeoutMin,
-                sleepClockDurationMin = state.sleepClockDurationMin,
-                voiceGender = state.voiceGender,
-                afrEnabled = state.afrState.enabled,
-                afrActiveMode = state.afrState.diagnostics.activeModeLabel,
                 launcherState = state.defaultLauncherState,
                 appVersionName = state.appVersionName,
                 selfUpdateStatus = state.selfUpdateStatus,
-                autoDiagnosticsEnabled = state.autoDiagnosticsEnabled,
-                diagnosticsStatus = state.diagnosticsStatus,
-                remoteBindingsCount = state.remoteBindings.size,
                 personalizationSummary = state.personalization.summaryBadge(),
                 connectivityStatus = state.connectivityStatus,
+                voiceGender = state.voiceGender,
                 onOpenUserGuide = onOpenUserGuide,
                 onOpenDefaultLauncherSetup = onOpenDefaultLauncherSetup,
                 onOpenDesktopPersonalization = onOpenDesktopPersonalization,
                 onOpenWifiSettings = { onDismiss(); onOpenWifiSettings() },
                 onOpenBluetoothSettings = { onDismiss(); onOpenBluetoothSettings() },
-                onOpenAfrSettings = onOpenAfrSettings,
-                onOpenRemoteButtons = onOpenRemoteButtons,
-                onOpenAndroidSettings = { onDismiss(); onOpenAndroidSettings() },
                 onOpenWallpaperModes = onOpenWallpaperModes,
                 onOpenSleepSettings = onOpenSleepSettings,
                 onOpenAggregatorCatalog = onOpenAggregatorCatalog,
                 onToggleVoiceGender = onToggleVoiceGender,
-                onOpenQrKeys = onOpenQrKeys,
-                onTrimCaches = { onDismiss(); onTrimCaches() },
                 onCheckSelfUpdate = onCheckSelfUpdate,
-                onOpenReportIssue = onOpenReportIssue,
-                onToggleAutoDiagnostics = onToggleAutoDiagnostics,
+                onOpenWhatsNew = onOpenWhatsNew,
+                onOpenAdvancedSettings = onOpenAdvancedSettings,
                 onDismiss = onDismiss
             )
+
+            is ActiveOverlay.AdvancedSettings -> AdvancedSettingsOverlay(
+                afrEnabled = state.afrState.enabled,
+                afrActiveMode = state.afrState.diagnostics.activeModeLabel,
+                launcherState = state.defaultLauncherState,
+                autoDiagnosticsEnabled = state.autoDiagnosticsEnabled,
+                diagnosticsStatus = state.diagnosticsStatus,
+                remoteBindingsCount = state.remoteBindings.size,
+                voiceGender = state.voiceGender,
+                onOpenAfrSettings = onOpenAfrSettings,
+                onOpenRemoteButtons = onOpenRemoteButtons,
+                onOpenQrKeys = onOpenQrKeys,
+                onOpenDefaultLauncherSetup = onOpenDefaultLauncherSetup,
+                onOpenWelcomeWizard = onOpenWelcomeWizard,
+                onTrimCaches = { onDismiss(); onTrimCaches() },
+                onOpenReportIssue = onOpenReportIssue,
+                onOpenAndroidSettings = { onDismiss(); onOpenAndroidSettings() },
+                onToggleAutoDiagnostics = onToggleAutoDiagnostics,
+                onOpenUserGuide = onOpenUserGuide,
+                onBackToSettings = onBackToSettings,
+                onDismiss = onDismiss
+            )
+
+            is ActiveOverlay.WelcomeWizard -> WelcomeWizardOverlay(
+                launcherState = state.defaultLauncherState,
+                isLampaInstalled = state.isLampaInstalled,
+                isSmartTubeInstalled = state.isSmartTubeInstalled,
+                installingAggregatorId = state.installingAggregatorId,
+                onOpenRestrictedSettings = onOpenRestrictedSettingsHelp,
+                onOpenAccessibility = onOpenAccessibilitySettings,
+                onSetDefaultLauncher = onSetDefaultLauncher,
+                onInstallLampa = onQuickInstallLampa,
+                onInstallSmartTube = onQuickInstallSmartTube,
+                onTestVoice = {
+                    onFinishWelcomeWizard()
+                    onStartVoice()
+                },
+                onFinish = onFinishWelcomeWizard
+            )
+
+            is ActiveOverlay.WhatsNew -> {
+                val rel = state.whatsNewRelease
+                if (rel != null) {
+                    WhatsNewOverlay(
+                        release = rel,
+                        onOpenUserGuide = onOpenUserGuide,
+                        onDismiss = onDismissWhatsNew
+                    )
+                } else {
+                    onDismissWhatsNew()
+                }
+            }
 
             is ActiveOverlay.DefaultLauncherSetup -> DefaultLauncherSetupOverlay(
                 launcherState = state.defaultLauncherState,
@@ -439,6 +494,12 @@ fun GlassOverlayHost(
 
             is ActiveOverlay.CityPicker -> CityPickerOverlay(
                 currentCity = state.weatherCity,
+                isVoiceListening = state.isCityVoiceListening,
+                onAutoDetectCity = {
+                    onAutoDetectCity()
+                    onDismiss()
+                },
+                onVoicePickCity = onVoicePickCity,
                 onSelectCity = { city ->
                     onSelectCity(city)
                     onDismiss()
@@ -470,7 +531,7 @@ fun GlassOverlayHost(
 }
 
 @Composable
-private fun GlassPanelContainer(
+internal fun GlassPanelContainer(
     title: String,
     subtitle: String? = null,
     maxWidthDp: Int = 540,
@@ -506,7 +567,7 @@ private fun GlassPanelContainer(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun GlassListOption(
+internal fun GlassListOption(
     text: String,
     isSelected: Boolean = false,
     onClick: () -> Unit,
@@ -542,7 +603,7 @@ private fun GlassListOption(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun GlassActionButton(
+internal fun GlassActionButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -889,35 +950,24 @@ private fun AiAssistantOverlay(
 private fun SettingsOverlay(
     wallpaperModeLabel: String,
     sleepTimeoutMin: Int,
-    sleepClockDurationMin: Int,
-    voiceGender: String,
-    afrEnabled: Boolean,
-    afrActiveMode: String,
     launcherState: com.example.smarttvtuner.model.DefaultLauncherState,
     appVersionName: String,
     selfUpdateStatus: String?,
-    autoDiagnosticsEnabled: Boolean,
-    diagnosticsStatus: String?,
-    remoteBindingsCount: Int,
     personalizationSummary: String,
     connectivityStatus: com.example.smarttvtuner.ConnectivityStatus,
+    voiceGender: String,
     onOpenUserGuide: () -> Unit,
     onOpenDefaultLauncherSetup: () -> Unit,
     onOpenDesktopPersonalization: () -> Unit,
     onOpenWifiSettings: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
-    onOpenAfrSettings: () -> Unit,
-    onOpenRemoteButtons: () -> Unit,
-    onOpenAndroidSettings: () -> Unit,
     onOpenWallpaperModes: () -> Unit,
     onOpenSleepSettings: () -> Unit,
     onOpenAggregatorCatalog: () -> Unit,
     onToggleVoiceGender: () -> Unit,
-    onOpenQrKeys: () -> Unit,
-    onTrimCaches: () -> Unit,
     onCheckSelfUpdate: () -> Unit,
-    onOpenReportIssue: () -> Unit,
-    onToggleAutoDiagnostics: () -> Unit,
+    onOpenWhatsNew: () -> Unit,
+    onOpenAdvancedSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -928,56 +978,32 @@ private fun SettingsOverlay(
 
     val voiceLabel = if (voiceGender == "male") "Мужской" else "Женский"
     val sleepIdleText = if (sleepTimeoutMin <= 0) "выкл" else "$sleepTimeoutMin мин"
-    val afrStatusText = if (afrEnabled) "Авто · ${afrActiveMode.substringAfter("@ ").ifBlank { "ВКЛ" }}" else "Выкл"
     val osName = launcherState.osDisplayName
     val homeItem = "🏠 Главный экран · ${launcherState.shortBadge}" to onOpenDefaultLauncherSetup
-    val cacheLabel = if (launcherState.isLowStorage) {
-        "🧹 Освободить память (свободно ${launcherState.freeStorageMb} МБ)"
-    } else {
-        "🧹 Очистить кэш"
-    }
 
-    // Компактное адаптивное меню: не перегружено техническими пунктами, подстраивается под состояние устройства.
     val items = buildList {
         if (!launcherState.isEffectivelyActive) {
             add(homeItem)
         }
-        add("🎬 Кино-агрегаторы и плееры" to onOpenAggregatorCatalog)
+        add("🎬 Установить кинотеатры (Lampa, SmartTube...)" to onOpenAggregatorCatalog)
         add("🎨 Рабочий стол и полки · $personalizationSummary" to onOpenDesktopPersonalization)
         add("🖼️ Обои и темы · $wallpaperModeLabel" to onOpenWallpaperModes)
         add("📶 Wi-Fi и сеть · ${connectivityStatus.networkLabel}" to onOpenWifiSettings)
         add("🔵 Bluetooth (пульты, наушники) · ${connectivityStatus.bluetoothLabel}" to onOpenBluetoothSettings)
-        add("🎞️ Автофреймрейт (AFR) · $afrStatusText" to onOpenAfrSettings)
-        val remoteLabel = if (remoteBindingsCount > 0) {
-            "🎮 Кнопки пульта · настроено $remoteBindingsCount"
-        } else {
-            "🎮 Кнопки пульта (Netflix, Live TV, цветные)"
-        }
-        add(remoteLabel to onOpenRemoteButtons)
         add("🌙 Режим сна и часы · $sleepIdleText" to onOpenSleepSettings)
-        add("📱 Подключить телефон (QR) · Голос: $voiceLabel" to onOpenQrKeys)
-        if (launcherState.isEffectivelyActive) {
-            add(homeItem)
-        }
-        add(cacheLabel to onTrimCaches)
         val updateLabel = if (!selfUpdateStatus.isNullOrBlank()) {
             "🔄 $selfUpdateStatus"
         } else {
-            "🔄 Проверить обновление New Smart · v$appVersionName"
+            "🔄 Проверить обновление · v$appVersionName"
         }
         add(updateLabel to onCheckSelfUpdate)
-        val diagLabel = if (!diagnosticsStatus.isNullOrBlank()) {
-            "💡 Предложить идею / 🐞 Сбой · $diagnosticsStatus"
-        } else {
-            "💡 Предложить идею / 🐞 Сообщить о сбое (ИИ-агент)"
-        }
-        add(diagLabel to onOpenReportIssue)
-        add("⚙️ Система $osName (Wi-Fi, звук, экран)" to onOpenAndroidSettings)
+        add("✨ Что нового в v$appVersionName (подсказки)" to onOpenWhatsNew)
+        add("🔧 Расширенные настройки (AFR, пульт, телефон QR, сбой)" to onOpenAdvancedSettings)
     }
 
     GlassPanelContainer(
         title = "Настройки New Smart",
-        subtitle = launcherState.deviceAutoProfileSubtitle.ifBlank { "Автонастройка под $osName" },
+        subtitle = launcherState.deviceAutoProfileSubtitle.ifBlank { "Всё уже настроено под $osName" },
         maxWidthDp = 640
     ) {
         LazyColumn(
@@ -1005,6 +1031,103 @@ private fun SettingsOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassActionButton(text = "🗣️ ГОЛОС: ${voiceLabel.uppercase()}", onClick = onToggleVoiceGender)
+            GlassActionButton(text = "📖 СПРАВКА", onClick = onOpenUserGuide)
+            Spacer(modifier = Modifier.weight(1f))
+            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun AdvancedSettingsOverlay(
+    afrEnabled: Boolean,
+    afrActiveMode: String,
+    launcherState: com.example.smarttvtuner.model.DefaultLauncherState,
+    autoDiagnosticsEnabled: Boolean,
+    diagnosticsStatus: String?,
+    remoteBindingsCount: Int,
+    voiceGender: String,
+    onOpenAfrSettings: () -> Unit,
+    onOpenRemoteButtons: () -> Unit,
+    onOpenQrKeys: () -> Unit,
+    onOpenDefaultLauncherSetup: () -> Unit,
+    onOpenWelcomeWizard: () -> Unit,
+    onTrimCaches: () -> Unit,
+    onOpenReportIssue: () -> Unit,
+    onOpenAndroidSettings: () -> Unit,
+    onToggleAutoDiagnostics: () -> Unit,
+    onOpenUserGuide: () -> Unit,
+    onBackToSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(50)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    val voiceLabel = if (voiceGender == "male") "Мужской" else "Женский"
+    val afrStatusText = if (afrEnabled) "Авто · ${afrActiveMode.substringAfter("@ ").ifBlank { "ВКЛ" }}" else "Выкл"
+    val osName = launcherState.osDisplayName
+    val cacheLabel = if (launcherState.isLowStorage) {
+        "🧹 Освободить память (свободно ${launcherState.freeStorageMb} МБ)"
+    } else {
+        "🧹 Очистить кэш"
+    }
+    val remoteLabel = if (remoteBindingsCount > 0) {
+        "🎮 Кнопки пульта · настроено $remoteBindingsCount"
+    } else {
+        "🎮 Кнопки пульта (Netflix, Live TV, цветные)"
+    }
+    val diagLabel = if (!diagnosticsStatus.isNullOrBlank()) {
+        "💡 Предложить идею / 🐞 Сбой · $diagnosticsStatus"
+    } else {
+        "💡 Предложить идею / 🐞 Сообщить о сбое (ИИ-агент)"
+    }
+
+    val items = buildList {
+        add("🎞️ Автофреймрейт (AFR) · $afrStatusText" to onOpenAfrSettings)
+        add(remoteLabel to onOpenRemoteButtons)
+        add("📱 Подключить телефон (QR) · Голос: $voiceLabel" to onOpenQrKeys)
+        if (launcherState.isEffectivelyActive) {
+            add("🏠 Главный экран · ${launcherState.shortBadge}" to onOpenDefaultLauncherSetup)
+        }
+        add("👋 Повторить мастер первого запуска" to onOpenWelcomeWizard)
+        add(cacheLabel to onTrimCaches)
+        add(diagLabel to onOpenReportIssue)
+        add("⚙️ Системные настройки $osName" to onOpenAndroidSettings)
+    }
+
+    GlassPanelContainer(
+        title = "Расширенные настройки",
+        subtitle = "Тонкая настройка плееров, пульта, подключения с телефона и диагностики",
+        maxWidthDp = 640
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 312.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { idx, _ -> "adv_settings_$idx" }
+            ) { index, (label, action) ->
+                GlassListOption(
+                    text = label,
+                    onClick = action,
+                    modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassActionButton(text = "◄ НАЗАД", onClick = onBackToSettings)
             GlassActionButton(
                 text = if (autoDiagnosticsEnabled) "📡 АВТОЛОГИ: ВКЛ" else "📡 АВТОЛОГИ: ВЫКЛ",
                 onClick = onToggleAutoDiagnostics
@@ -1203,6 +1326,9 @@ private fun SleepSettingsOverlay(
 @Composable
 private fun CityPickerOverlay(
     currentCity: String,
+    isVoiceListening: Boolean = false,
+    onAutoDetectCity: () -> Unit = {},
+    onVoicePickCity: () -> Unit = {},
     onSelectCity: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1219,20 +1345,40 @@ private fun CityPickerOverlay(
     GlassPanelContainer(
         title = "Город погоды",
         subtitle = "Сейчас выбран: $currentCity",
-        maxWidthDp = 520
+        maxWidthDp = 560
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GlassActionButton(
+                text = "📍 ОПРЕДЕЛИТЬ АВТО",
+                highlighted = true,
+                onClick = onAutoDetectCity,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(firstFocus)
+            )
+            GlassActionButton(
+                text = if (isVoiceListening) "🎙️ СЛУШАЮ ГОРОД..." else "🎙️ НАЗВАТЬ ГОЛОСОМ",
+                onClick = onVoicePickCity,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 220.dp),
+                .heightIn(max = 200.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            itemsIndexed(items = presets, key = { _, c -> c }) { idx, city ->
+            itemsIndexed(items = presets, key = { _, c -> c }) { _, city ->
                 GlassListOption(
                     text = city,
                     isSelected = city.equals(currentCity, ignoreCase = true),
-                    onClick = { onSelectCity(city) },
-                    modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier
+                    onClick = { onSelectCity(city) }
                 )
             }
         }

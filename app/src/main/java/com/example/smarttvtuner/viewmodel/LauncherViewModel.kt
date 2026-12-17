@@ -74,6 +74,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val appContext = application.applicationContext
     private val prefs = appContext.getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE)
+    private val initialStartupExperience = com.example.smarttvtuner.ReleaseNotesManager.getStartupExperience(
+        appContext,
+        com.example.smarttvtuner.BuildConfig.VERSION_CODE
+    )
     private val weatherPrefs = appContext.getSharedPreferences("wallpaper_weather_prefs", Context.MODE_PRIVATE)
 
     val adbManager = AdbManager(appContext)
@@ -212,6 +216,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         ensureLampaInstalledOnFirstLaunch()
         bootstrapAfrOnFirstRun()
         scheduleAutoCheckSelfUpdate(delayMs = 5_500L)
+        scheduleStartupExperience()
     }
 
     /**
@@ -258,7 +263,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     }
 
                     val promptKey = "google_tv_home_prompt_shown_v1"
-                    if (!prefs.getBoolean(promptKey, false)) {
+                    val isFreshForWizard = initialStartupExperience == com.example.smarttvtuner.StartupExperience.WELCOME_WIZARD
+                    if (!isFreshForWizard && !prefs.getBoolean(promptKey, false)) {
                         delay(1800L)
                         val recheck = queryDefaultLauncherState()
                         if (!recheck.isEffectivelyActive && _uiState.value.activeOverlay is ActiveOverlay.None) {
@@ -274,6 +280,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun scheduleStartupExperience() {
+        viewModelScope.launch {
+            delay(1_100L)
+            if (_uiState.value.isSleepMode || _uiState.value.activeOverlay !is ActiveOverlay.None) {
+                return@launch
+            }
+            when (initialStartupExperience) {
+                com.example.smarttvtuner.StartupExperience.WELCOME_WIZARD -> openWelcomeWizard()
+                com.example.smarttvtuner.StartupExperience.WHATS_NEW -> openWhatsNew()
+                com.example.smarttvtuner.StartupExperience.NONE -> Unit
             }
         }
     }
@@ -472,15 +492,82 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun dismissOverlay() {
         aiManager.stopSpeaking()
         VoiceButtonService.setKeyCaptureListener(null)
+        val closingOverlay = _uiState.value.activeOverlay
+        if (closingOverlay is ActiveOverlay.WhatsNew) {
+            com.example.smarttvtuner.ReleaseNotesManager.markWhatsNewSeen(
+                appContext,
+                com.example.smarttvtuner.BuildConfig.VERSION_CODE
+            )
+        } else if (closingOverlay is ActiveOverlay.WelcomeWizard) {
+            com.example.smarttvtuner.ReleaseNotesManager.markOnboardingCompleted(
+                appContext,
+                com.example.smarttvtuner.BuildConfig.VERSION_CODE
+            )
+        }
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.None,
                 cardVoiceContext = null,
                 isListening = false,
+                isCityVoiceListening = false,
                 isCapturingRemoteKey = false,
                 capturedRemoteKeyCode = null
             )
         }
+    }
+
+    fun openAdvancedSettings() {
+        onUserInteraction()
+        val launcherState = queryDefaultLauncherState()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.AdvancedSettings,
+                defaultLauncherState = launcherState,
+                remoteBindings = RemoteButtonManager.getAllBindings(appContext)
+            )
+        }
+    }
+
+    fun openWhatsNew() {
+        onUserInteraction()
+        val rel = com.example.smarttvtuner.ReleaseNotesManager.resolveForVersion(
+            appContext,
+            com.example.smarttvtuner.BuildConfig.VERSION_CODE,
+            com.example.smarttvtuner.BuildConfig.VERSION_NAME
+        )
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.WhatsNew,
+                whatsNewRelease = rel
+            )
+        }
+    }
+
+    fun dismissWhatsNew() {
+        com.example.smarttvtuner.ReleaseNotesManager.markWhatsNewSeen(
+            appContext,
+            com.example.smarttvtuner.BuildConfig.VERSION_CODE
+        )
+        dismissOverlay()
+    }
+
+    fun openWelcomeWizard() {
+        onUserInteraction()
+        val launcherState = queryDefaultLauncherState()
+        _uiState.update {
+            it.copy(
+                activeOverlay = ActiveOverlay.WelcomeWizard,
+                defaultLauncherState = launcherState
+            )
+        }
+    }
+
+    fun finishWelcomeWizard() {
+        com.example.smarttvtuner.ReleaseNotesManager.markOnboardingCompleted(
+            appContext,
+            com.example.smarttvtuner.BuildConfig.VERSION_CODE
+        )
+        dismissOverlay()
     }
 
     fun openSettings() {
@@ -834,6 +921,57 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             isInstalled = isPackageInstalledSync("com.m3u.androidApp", "com.m3u.androidApp.beta")
         )
     )
+
+    fun quickInstallLampa() {
+        val lampaItem = buildAggregatorCatalog().firstOrNull { it.id == "lampa" } ?: return
+        installAggregator(lampaItem)
+    }
+
+    fun quickInstallSmartTube() {
+        val stItem = buildAggregatorCatalog().firstOrNull { it.id == "smarttube" } ?: return
+        installAggregator(stItem)
+    }
+
+    fun autoDetectWeatherCityNow() {
+        onUserInteraction()
+        showToast("📍 Определяю город по сети...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val detected = runCatching {
+                val conn = (java.net.URL("https://ipwho.is/?lang=ru").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("User-Agent", "NewSmartTV/1.0")
+                }
+                if (conn.responseCode in 200..299) {
+                    val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    if (json.optBoolean("success", false)) {
+                        json.optString("city").trim().takeIf { it.length >= 2 }
+                    } else null
+                } else null
+            }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (!detected.isNullOrBlank()) {
+                    saveWeatherCity(detected)
+                } else {
+                    showToast("Не удалось определить город — выберите из списка или скажите голосом")
+                }
+            }
+        }
+    }
+
+    fun startCityVoicePick() {
+        onUserInteraction()
+        _uiState.update { it.copy(isCityVoiceListening = true) }
+    }
+
+    fun onCityVoiceResult(spoken: String) {
+        val clean = spoken.trim()
+        _uiState.update { it.copy(isCityVoiceListening = false) }
+        if (clean.isEmpty()) return
+        val extracted = AiAssistantManager.extractCityFromWeatherPhrase("погода $clean") ?: clean
+        saveWeatherCity(extracted)
+        dismissOverlay()
+    }
 
     fun installAggregator(item: AggregatorInstallItem) {
         if (item.isInstalled) {
@@ -1386,7 +1524,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 aiHistory = renderAiDialog(footerStatus = statusText),
-                isListening = listening
+                isListening = listening,
+                isCityVoiceListening = if (it.activeOverlay is ActiveOverlay.CityPicker) listening else false
             )
         }
     }
@@ -1442,9 +1581,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
             withContext(Dispatchers.Main) {
                 allInstalledApps = listOf(builtinIptvTile) + unique
+                val lampaInstalledNow = allInstalledApps.any { it.packageName.contains("lampa", ignoreCase = true) }
+                val smartTubeInstalledNow = allInstalledApps.any {
+                    it.packageName.contains("smarttube", ignoreCase = true) ||
+                        it.packageName.contains("vanced.tuber", ignoreCase = true)
+                }
                 bindShelves(focusShelf = focusShelf, focusPackage = focusPackage)
-                if (_uiState.value.activeOverlay is ActiveOverlay.AggregatorCatalog) {
-                    _uiState.update { it.copy(aggregatorCatalog = buildAggregatorCatalog()) }
+                _uiState.update {
+                    it.copy(
+                        isLampaInstalled = lampaInstalledNow,
+                        isSmartTubeInstalled = smartTubeInstalledNow,
+                        aggregatorCatalog = if (it.activeOverlay is ActiveOverlay.AggregatorCatalog) {
+                            buildAggregatorCatalog()
+                        } else {
+                            it.aggregatorCatalog
+                        }
+                    )
                 }
             }
         }
@@ -2190,6 +2342,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     showToast(msg)
                     return@launch
                 }
+
+                com.example.smarttvtuner.ReleaseNotesManager.savePendingOtaNotes(
+                    appContext,
+                    check.latestTag,
+                    check.releaseNotes
+                )
 
                 val (_, installMessage) = adbManager.downloadAndInstallSelfUpdate(
                     downloadUrl = check.downloadUrl,
