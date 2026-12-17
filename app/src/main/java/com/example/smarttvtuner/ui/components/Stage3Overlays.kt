@@ -399,6 +399,7 @@ fun ReportIssueOverlay(
     var isFeatureMode by remember { mutableStateOf(false) }
     var selectedTag by remember(isFeatureMode) { mutableStateOf("general") }
     var isEditingText by remember { mutableStateOf(false) }
+    var validationHint by remember(draftText, selectedTag, isFeatureMode) { mutableStateOf<String?>(null) }
     val voiceFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
     val sendFocus = remember { FocusRequester() }
@@ -567,6 +568,16 @@ fun ReportIssueOverlay(
             )
         }
 
+        if (!validationHint.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = validationHint.orEmpty(),
+                color = Color(0xFFFBBF24),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
         if (!statusText.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -598,9 +609,18 @@ fun ReportIssueOverlay(
                 },
                 onClick = {
                     val desc = draftText.trim().ifBlank {
-                        activeChips.firstOrNull { it.first == selectedTag }?.third
-                            ?: if (isFeatureMode) "Пользователь предложил улучшение New Smart" else "Пользователь сообщил о неисправности в New Smart"
+                        activeChips.firstOrNull { it.first == selectedTag }?.third.orEmpty()
                     }
+                    if (desc.length < 4) {
+                        validationHint = if (isFeatureMode) {
+                            "Сначала надиктуйте или напишите идею (или выберите раздел)"
+                        } else {
+                            "Сначала опишите проблему голосом/текстом или выберите симптом выше"
+                        }
+                        runCatching { voiceFocus.requestFocus() }
+                        return@Stage3Button
+                    }
+                    validationHint = null
                     onSubmitReport(desc, selectedTag, isFeatureMode)
                 },
                 modifier = Modifier.focusRequester(sendFocus)

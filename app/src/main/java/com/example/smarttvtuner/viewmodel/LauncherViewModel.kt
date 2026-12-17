@@ -2088,6 +2088,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         onUserInteraction()
         if (_uiState.value.isSendingDiagnostics) return
+        val cleanDesc = description.trim()
+        val emptyPlaceholders = setOf(
+            "Пользователь сообщил о неисправности в New Smart",
+            "Пользователь сообщил о неисправности без текста",
+            "Пользователь предложил улучшение New Smart"
+        )
+        if (cleanDesc.length < 4 || cleanDesc in emptyPlaceholders) {
+            showToast(
+                if (isFeatureRequest) "Сначала опишите идею голосом или текстом"
+                else "Сначала опишите неисправность голосом или текстом"
+            )
+            return
+        }
         _uiState.update {
             it.copy(
                 isSendingDiagnostics = true,

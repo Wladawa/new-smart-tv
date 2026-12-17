@@ -188,6 +188,71 @@ def parse_issue_metadata(issue_body: str) -> dict:
     return meta
 
 
+GENERIC_EMPTY_REPORT_MESSAGES = {
+    "пользователь сообщил о неисправности в new smart",
+    "пользователь сообщил о неисправности без текста",
+    "пользователь предложил улучшение new smart",
+    "ручная отправка диагностики с тв",
+}
+
+
+def is_empty_generic_report(issue_body: str, meta: dict) -> tuple[bool, str]:
+    """
+    Отсекает пустые/случайно отправленные user_report и manual_snapshot без текста ошибки
+    и без stack trace, чтобы облачный агент не выдумывал баги наугад.
+    """
+    category = str(meta.get("category", "")).strip().lower()
+    code = str(meta.get("code", "")).strip().lower()
+    if category not in ("user_report", "manual_snapshot"):
+        return False, ""
+    if code not in ("user_general", "manual_snapshot", ""):
+        return False, ""
+
+    m_stack = re.search(r"####\s*Stack Trace\s*```(?:text)?\s*(.*?)\s*```", issue_body, re.DOTALL)
+    has_stack = bool(m_stack and m_stack.group(1).strip())
+    if has_stack:
+        return False, ""
+
+    m_msg = re.search(r"####\s*Сообщение\s*```(?:text)?\s*(.*?)\s*```", issue_body, re.DOTALL)
+    msg = (m_msg.group(1).strip() if m_msg else "").strip()
+    msg_norm = re.sub(r"\s+", " ", msg).lower()
+    if not msg_norm or len(msg_norm) < 4 or msg_norm in GENERIC_EMPTY_REPORT_MESSAGES:
+        return True, "Пустой отчёт без описания неисправности (вероятно, случайное нажатие «Отправить»)"
+    return False, ""
+
+
+def _is_existing_quirk_already_wired(edits: list[dict]) -> bool:
+    """
+    Возвращает True, если правка в DeviceQuirks.kt только активирует/настраивает уже
+    существующий флаг DeviceQuirkProfile, который реально используется в runtime-коде.
+    """
+    quirk_edits = [e for e in edits if str(e.get("path", "")).strip() == DEVICE_QUIRKS_PATH]
+    if not quirk_edits:
+        return False
+    replace_blob = "\n".join(str(e.get("replace", "")) for e in quirk_edits)
+    # Если объявлен новый QUIRK_* или новое поле профиля — это новый квирк, нужен runtime-caller в патче.
+    if re.search(r"\bconst\s+val\s+QUIRK_[A-Z0-9_]+\b", replace_blob):
+        return False
+    if re.search(r"\bval\s+[a-z][A-Za-z0-9_]*\s*:\s*(?:Boolean|Int|Long|String|Float)\b", replace_blob):
+        return False
+
+    assigned_props = {
+        m for m in re.findall(r"\b([a-z][A-Za-z0-9_]{5,})\s*=", replace_blob)
+        if m not in {"val", "var", "matchers", "id", "description", "minApi", "maxApi", "osKind", "deviceExact", "modelContains", "manufacturerContains"}
+    }
+    if not assigned_props:
+        return False
+    main_files = _find_main_kt_files()
+    for f in main_files:
+        rel = f.relative_to(ROOT).as_posix()
+        if rel == DEVICE_QUIRKS_PATH:
+            continue
+        txt = f.read_text(encoding="utf-8")
+        if any(re.search(rf"\b{re.escape(prop)}\b", txt) for prop in assigned_props):
+            return True
+    return False
+
+
 def validate_device_isolation(plan: dict, edits: list[dict], touched: list[str], meta: dict) -> tuple[bool, str]:
     """
     Жёсткий программный предохранитель:
@@ -225,7 +290,7 @@ def validate_device_isolation(plan: dict, edits: list[dict], touched: list[str],
             p for p in touched
             if p.startswith("app/src/main/java/") and p != DEVICE_QUIRKS_PATH
         ]
-        if DEVICE_QUIRKS_PATH in touched and not runtime_callers:
+        if DEVICE_QUIRKS_PATH in touched and not runtime_callers and not _is_existing_quirk_already_wired(edits):
             return (
                 False,
                 "Патч-пустышка (placebo quirk): ты добавил правило в DeviceQuirks.kt, но НЕ вызвал его ни в одном "
@@ -357,7 +422,7 @@ def validate_patch_substance(agent_mode: str, edits: list[dict], touched: list[s
                 )
 
     # Проверка C: содержательный runtime-caller для DeviceQuirks в bug_fix
-    if agent_mode != "feature_implement" and DEVICE_QUIRKS_PATH in touched:
+    if agent_mode != "feature_implement" and DEVICE_QUIRKS_PATH in touched and not _is_existing_quirk_already_wired(edits):
         quirks_added = "\n".join(added_by_file.get(DEVICE_QUIRKS_PATH, []))
         new_quirk_ids = re.findall(r"\bconst\s+val\s+(QUIRK_[A-Z0-9_]+)\b", quirks_added)
         new_profile_props = re.findall(r"\bval\s+([a-z][A-Za-z0-9_]*)\s*:\s*(?:Boolean|Int|Long|String|Float)\b", quirks_added)
@@ -1168,6 +1233,19 @@ def main():
     agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8") if (ROOT / "AGENTS.md").exists() else ""
     all_kt = list_kotlin_files()
     issue_meta = parse_issue_metadata(issue_body)
+    if agent_mode == "bug_fix":
+        is_empty, empty_reason = is_empty_generic_report(issue_body, issue_meta)
+        if is_empty:
+            log(f"[AI] Skipping Gemini/Gradle for empty report #{issue_num}: {empty_reason}")
+            md = (
+                f"### ℹ️ Пустой отчёт без описания неисправности (Issue #{issue_num})\n\n"
+                f"- **Статус:** {empty_reason}\n"
+                f"- **Действие:** Автопатч и вызов ИИ пропущены, чтобы не вносить догадок и лишних изменений.\n"
+                f"- **Что делать, если проблема реальная:** опишите симптом голосом или текстом на ТВ (`Настройки → Сообщить о сбое`) и отправьте новый отчёт."
+            )
+            write_report(md)
+            write_github_output({"outcome": "needs_human", "fix_summary_ru": "Пустой отчёт без описания"})
+            return
     device_desc = (
         f"Модель: {issue_meta['manufacturer_model'] or 'неизвестно'}, "
         f"кодовое имя: {issue_meta['device_codename'] or 'неизвестно'}, "
@@ -1384,7 +1462,7 @@ def main():
             "- ОБЯЗАТЕЛЬНО проверяй наличие `import` в шапке файла при использовании `Locale`, `Build`, `JSONObject`, `SimpleDateFormat`, `getValue`, `setValue`.\n\n"
             "Если проблема воспроизводится по коду и её можно безопасно исправить точечной правкой Kotlin-кода, "
             "ставь can_autofix=true и confidence='high'.\n"
-            "Ставь can_autofix=false ТОЛЬКО для пустых тестовых снимков `manual_snapshot` без описанной проблемы "
+            "Ставь can_autofix=false для пустых тестовых снимков `manual_snapshot` и пустых `user_report` без конкретного описания симптома/ошибки, "
             "либо если фикс требует изменения защищённых файлов (AndroidManifest.xml, voice_service_config.xml, build.gradle.kts).\n"
             "Верни строго JSON по схеме: can_autofix, confidence, fix_scope, target_device_guard_ru, root_cause_ru, fix_summary_ru, changelog_ru, needs_human_reason, edits."
         )
