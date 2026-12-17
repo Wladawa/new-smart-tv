@@ -11,8 +11,9 @@ import javax.crypto.spec.SecretKeySpec
 object DiagnosticsSanitizer {
 
     private val REDACTION_PATTERNS: List<Pair<Regex, String>> = listOf(
-        // Google / Gemini API keys
+        // Google / Gemini API keys (including newer AQ.* tokens)
         Regex("AIza[0-9A-Za-z_\\-]{20,}") to "[REDACTED_GOOGLE_KEY]",
+        Regex("AQ\\.[0-9A-Za-z_\\-]{20,}") to "[REDACTED_GOOGLE_KEY]",
         // GitHub Classic & Fine-Grained PATs
         Regex("gh[pousr]_[0-9A-Za-z_]{20,}") to "[REDACTED_GH_TOKEN]",
         Regex("github_pat_[0-9A-Za-z_]{20,}") to "[REDACTED_GH_PAT]",

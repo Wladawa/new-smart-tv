@@ -12,6 +12,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Locale
 
 class LocalWebServer(
     private val context: Context,
@@ -75,7 +76,7 @@ class LocalWebServer(
     }
 
     private suspend fun dispatchRemoteKey(rawKey: String) {
-        val key = rawKey.trim().uppercase()
+        val key = sanitizeRemoteKeyCode(rawKey) ?: return
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
         when (key) {
             "KEYCODE_HOME", "3" -> {
@@ -207,8 +208,9 @@ class LocalWebServer(
                     val json = JSONObject(body)
                     val ep = json.optString("endpoint", "").trim()
                     val sec = json.optString("secret", "").trim()
+                    val effectiveSec = sec.ifBlank { DiagnosticsReporter.getAppSecret(context) }
                     val autoOn = json.optBoolean("autoEnabled", true)
-                    DiagnosticsReporter.saveCloudConfig(context, ep, sec)
+                    DiagnosticsReporter.saveCloudConfig(context, ep, effectiveSec)
                     DiagnosticsReporter.setAutoReportEnabled(context, autoOn)
                     responseBody = """{"ok":true,"status":"Настройки облачной диагностики сохранены"}"""
                 }
@@ -224,11 +226,13 @@ class LocalWebServer(
                 }
                 method == "POST" && path == "/api/key" -> {
                     val json = JSONObject(body)
-                    val key = json.optString("key")
-                    if (key.isNotEmpty()) {
-                        dispatchRemoteKey(key)
+                    val safeKey = sanitizeRemoteKeyCode(json.optString("key"))
+                    if (safeKey != null) {
+                        dispatchRemoteKey(safeKey)
+                        responseBody = """{"ok":true}"""
+                    } else {
+                        responseBody = """{"ok":false,"error":"invalid_key"}"""
                     }
-                    responseBody = """{"ok":true}"""
                 }
                 method == "POST" && path == "/api/search" -> {
                     val json = JSONObject(body)
@@ -319,7 +323,7 @@ class LocalWebServer(
     <div class="title">1. Google Gemini (Позывной с пульта)</div>
     <div class="hint">Нажмите микрофон на пульте и скажите: <b>«Геша, ...»</b> или свой позывной.</div>
     <input id="g_wake" value="${gemini.wakeWords.joinToString(", ")}" placeholder="Голосовые команды вызова (через запятую)" />
-    <input id="g_key" type="password" value="${gemini.apiKey}" placeholder="API-ключ Gemini с телефона..." />
+    <input id="g_key" type="password" value="" placeholder="${if (gemini.apiKey.isNotBlank()) "🔒 Ключ Gemini сохранён (введите новый для замены)" else "API-ключ Gemini с телефона..."}" />
     <button class="sec" style="width:100%;" onclick="saveProf('gemini','g_wake','g_key','','')">💾 Сохранить и привязать Gemini</button>
   </div>
 
@@ -327,14 +331,14 @@ class LocalWebServer(
     <div class="title">2. ChatGPT / OpenAI (Позывной с пульта)</div>
     <div class="hint">Нажмите микрофон на пульте и скажите: <b>«Гриша, ...»</b> или свой позывной.</div>
     <input id="o_wake" value="${openai.wakeWords.joinToString(", ")}" placeholder="Голосовые команды вызова (через запятую)" />
-    <input id="o_key" type="password" value="${openai.apiKey}" placeholder="API-ключ OpenAI (sk-...)" />
+    <input id="o_key" type="password" value="" placeholder="${if (openai.apiKey.isNotBlank()) "🔒 Ключ OpenAI сохранён (введите новый для замены)" else "API-ключ OpenAI (sk-...)"}" />
     <button class="sec" style="width:100%;" onclick="saveProf('openai','o_wake','o_key','','')">💾 Сохранить и привязать ChatGPT</button>
   </div>
 
   <div class="card">
     <div class="title">3. Свой ИИ (Groq / DeepSeek / Ollama)</div>
     <input id="c_wake" value="${custom.wakeWords.joinToString(", ")}" placeholder="Позывной (напр. джарвис)" />
-    <input id="c_key" type="password" value="${custom.apiKey}" placeholder="API-ключ" />
+    <input id="c_key" type="password" value="" placeholder="${if (custom.apiKey.isNotBlank()) "🔒 Ключ сохранён (введите новый для замены)" else "API-ключ"}" />
     <input id="c_model" value="${custom.model}" placeholder="Имя модели" />
     <input id="c_ep" value="${custom.endpoint}" placeholder="URL эндпоинта (https://...)" />
     <button class="sec" style="width:100%;" onclick="saveProf('custom','c_wake','c_key','c_model','c_ep')">💾 Сохранить свой ИИ</button>
@@ -368,7 +372,7 @@ class LocalWebServer(
       <button onclick="sendDiag()">☁️ Отправить в облако</button>
     </div>
     <input id="diag_ep" value="${DiagnosticsReporter.getEndpointUrl(context)}" placeholder="URL Cloudflare Worker (https://.../report)" />
-    <input id="diag_sec" type="password" value="${DiagnosticsReporter.getAppSecret(context)}" placeholder="Секрет подписи (APP_SHARED_SECRET)" />
+    <input id="diag_sec" type="password" value="" placeholder="${if (DiagnosticsReporter.getAppSecret(context).isNotBlank()) "🔒 Секрет настроен (введите новый для замены)" else "Секрет подписи (APP_SHARED_SECRET)"}" />
     <button class="dark" style="width:100%;" onclick="saveDiagCfg()">💾 Сохранить настройки облака</button>
   </div>
 
@@ -451,5 +455,18 @@ function saveDiagCfg(){
 </body>
 </html>
 """.trimIndent()
+    }
+
+    companion object {
+        private val SAFE_KEYCODE_REGEX = Regex("^(?:KEYCODE_[A-Z0-9_]{1,32}|\\d{1,4})$")
+
+        /**
+         * Разрешает только безопасные идентификаторы Android KeyEvent (например, KEYCODE_DPAD_UP или 23),
+         * предотвращая инъекцию shell-команд в adbManager.executeShell("input keyevent ...").
+         */
+        internal fun sanitizeRemoteKeyCode(rawKey: String): String? {
+            val normalized = rawKey.trim().uppercase(Locale.US)
+            return if (SAFE_KEYCODE_REGEX.matches(normalized)) normalized else null
+        }
     }
 }

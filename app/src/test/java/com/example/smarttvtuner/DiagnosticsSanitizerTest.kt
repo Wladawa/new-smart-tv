@@ -12,6 +12,7 @@ class DiagnosticsSanitizerTest {
     fun redactRemovesAllSecretPatterns() {
         val raw = """
             Gemini key=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123456
+            Gemini AQ=AQ.Ab8TestFakeKey1234567890abcdef123456
             GitHub classic ghp_abcdefghijklmnopqrstuvwxyz123456
             GitHub fine github_pat_11ABCDEFG_0123456789abcdef
             OpenAI sk-proj1234567890abcdef123456
@@ -23,6 +24,7 @@ class DiagnosticsSanitizerTest {
         val cleaned = DiagnosticsSanitizer.redact(raw)
 
         assertFalse("Google key leaked", cleaned.contains("AIzaSy"))
+        assertFalse("Gemini AQ key leaked", cleaned.contains("AQ.Ab8"))
         assertFalse("GitHub classic token leaked", cleaned.contains("ghp_"))
         assertFalse("GitHub PAT leaked", cleaned.contains("github_pat_"))
         assertFalse("OpenAI key leaked", cleaned.contains("sk-proj"))
@@ -68,5 +70,18 @@ class DiagnosticsSanitizerTest {
         assertEquals(sig1, sig2)
         assertNotEquals(sig1, sigDiff)
         assertEquals("", DiagnosticsSanitizer.hmacSha256Hex("1700000000", "{}", ""))
+    }
+
+    @Test
+    fun localWebServerSanitizeRemoteKeyCodeBlocksShellInjection() {
+        assertEquals("KEYCODE_DPAD_UP", LocalWebServer.sanitizeRemoteKeyCode("KEYCODE_DPAD_UP"))
+        assertEquals("KEYCODE_HOME", LocalWebServer.sanitizeRemoteKeyCode("  keycode_home "))
+        assertEquals("23", LocalWebServer.sanitizeRemoteKeyCode("23"))
+
+        assertEquals(null, LocalWebServer.sanitizeRemoteKeyCode(""))
+        assertEquals(null, LocalWebServer.sanitizeRemoteKeyCode("3; id"))
+        assertEquals(null, LocalWebServer.sanitizeRemoteKeyCode("23 && reboot"))
+        assertEquals(null, LocalWebServer.sanitizeRemoteKeyCode("$(whoami)"))
+        assertEquals(null, LocalWebServer.sanitizeRemoteKeyCode("KEYCODE_HOME\nid"))
     }
 }

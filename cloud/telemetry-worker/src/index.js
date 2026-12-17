@@ -16,6 +16,7 @@
 
 const SECRET_PATTERNS = [
   [/AIza[0-9A-Za-z_\-]{20,}/g, "[REDACTED_GOOGLE_KEY]"],
+  [/AQ\.[0-9A-Za-z_\-]{20,}/g, "[REDACTED_GOOGLE_KEY]"],
   [/gh[pousr]_[0-9A-Za-z_]{20,}/g, "[REDACTED_GH_TOKEN]"],
   [/github_pat_[0-9A-Za-z_]{20,}/g, "[REDACTED_GH_PAT]"],
   [/sk-[0-9A-Za-z_\-]{16,}/g, "[REDACTED_API_KEY]"],
@@ -201,6 +202,25 @@ export default {
 
     if (report.app_id !== "com.example.smarttvtuner" || !report.fingerprint) {
       return jsonResponse({ ok: false, error: "Unknown app_id or missing fingerprint" }, 400);
+    }
+
+    const reqCategory = String(report.category || "").trim().toLowerCase();
+    const reqCode = String(report.code || "").trim().toLowerCase();
+    const reqMsg = String(report.message || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const hasTrace = Boolean(String(report.stack_trace || "").trim());
+    const genericPlaceholders = new Set([
+      "пользователь сообщил о неисправности в new smart",
+      "пользователь сообщил о неисправности без текста",
+      "пользователь предложил улучшение new smart",
+      "ручная отправка диагностики с тв",
+    ]);
+    if (
+      reqCategory === "user_report" &&
+      (reqCode === "user_general" || reqCode === "general" || !reqCode) &&
+      !hasTrace &&
+      (!reqMsg || reqMsg.length < 4 || genericPlaceholders.has(reqMsg))
+    ) {
+      return jsonResponse({ ok: false, error: "Empty bug description" }, 400);
     }
 
     const fp = redact(report.fingerprint, 32).replace(/[^a-fA-F0-9_-]/g, "");
