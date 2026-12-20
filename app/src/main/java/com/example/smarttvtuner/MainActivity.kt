@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_ON) {
                 viewModel.onSystemScreenWake()
+                WifiStartupDiagnosticsProbe.onScreenWake(this@MainActivity)
             }
         }
     }
@@ -312,9 +313,11 @@ class MainActivity : ComponentActivity() {
         )
         viewModel.afrManager.restoreDefaultDisplayMode(window)
         viewModel.onLauncherResumed()
+        WifiStartupDiagnosticsProbe.onActivityResumed()
     }
 
     override fun onPause() {
+        WifiStartupDiagnosticsProbe.onActivityPaused()
         VoiceButtonService.setMainActivityForeground(false, null, null)
         VoiceButtonService.setKeyCaptureListener(null)
         viewModel.onLauncherPaused()

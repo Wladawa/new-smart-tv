@@ -22,6 +22,7 @@ class SmartTvApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         DiagnosticsReporter.install(this)
+        WifiStartupDiagnosticsProbe.install(this)
     }
 
     override fun newImageLoader(): ImageLoader {

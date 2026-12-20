@@ -210,7 +210,28 @@ object ReleaseNotesManager {
     }
 
     private fun curatedReleaseForVersion(versionCode: Int, cleanVersion: String): WhatsNewRelease {
-        if (cleanVersion.startsWith("1.9")) {
+        if (cleanVersion == "1.9.1") {
+            return WhatsNewRelease(
+                versionCode = versionCode,
+                versionName = cleanVersion,
+                headline = "Промежуточное обновление: проверка автоподключения Wi-Fi",
+                tips = listOf(
+                    WhatsNewTip(
+                        emoji = "📶",
+                        title = "Временная автодиагностика Wi-Fi после включения",
+                        description = "На телевизорах Xiaomi и приставках Mi Box 3 приложение тихо фиксирует технические параметры Wi-Fi при сбое автоподключения (без паролей, имён сетей и IP-адресов).",
+                        howToUse = "Ничего нажимать не нужно: если сеть не поднялась сама, отчёт автоматически отправится после восстановления связи. В следующем патче проблема будет исправлена, а проверяльщик удалён."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🔄",
+                        title = "Мгновенное обновление статуса сети",
+                        description = "Значок Wi-Fi на верхней панели и в меню сети теперь обновляется сразу при подключении или потере соединения.",
+                        howToUse = "Если сети нет, нажмите ▲ Вверх и выберите значок «Сеть», чтобы сразу открыть настройки Wi-Fi."
+                    )
+                )
+            )
+        }
+        if (cleanVersion == "1.9.0") {
             return WhatsNewRelease(
                 versionCode = versionCode,
                 versionName = cleanVersion,

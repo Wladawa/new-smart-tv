@@ -351,7 +351,7 @@ data class LauncherUiState(
     val isLampaInstalled: Boolean = false,
     val isSmartTubeInstalled: Boolean = false,
     val isCityVoiceListening: Boolean = false,
-    val appVersionName: String = "1.9.0",
+    val appVersionName: String = "1.9.1",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

@@ -13,6 +13,7 @@ class BootLaunchReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED && action != "android.intent.action.QUICKBOOT_POWERON") {
             return
         }
+        com.example.smarttvtuner.WifiStartupDiagnosticsProbe.onBootCompleted(context)
         if (!VoiceButtonService.isHomeOverrideEnabled(context)) return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {

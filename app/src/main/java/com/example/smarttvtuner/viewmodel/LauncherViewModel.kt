@@ -217,6 +217,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         bootstrapAfrOnFirstRun()
         scheduleAutoCheckSelfUpdate(delayMs = 5_500L)
         scheduleStartupExperience()
+        com.example.smarttvtuner.WifiStartupDiagnosticsProbe.onConnectivityChanged = {
+            viewModelScope.launch { refreshConnectivityStatus() }
+        }
     }
 
     /**
@@ -3628,5 +3631,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         wallpaperToastJob?.cancel()
         webServer.stop()
         aiManager.shutdown()
+        com.example.smarttvtuner.WifiStartupDiagnosticsProbe.onConnectivityChanged = null
     }
 }
