@@ -1,6 +1,5 @@
 package com.example.smarttvtuner.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,7 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -42,10 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.example.smarttvtuner.RemoteButtonBinding
 import com.example.smarttvtuner.RemoteButtonPolicy
@@ -53,6 +49,16 @@ import com.example.smarttvtuner.model.TvAppItem
 import com.example.smarttvtuner.system.UsbDriveInfo
 import com.example.smarttvtuner.ui.theme.GlassColors
 import kotlinx.coroutines.delay
+
+@Composable
+private fun Stage3SectionLabel(text: String) {
+    Text(
+        text = text,
+        color = GlassColors.TextDim,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium
+    )
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -83,36 +89,24 @@ fun RemoteButtonsOverlay(
         }
     }
 
-    val panelShape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = Modifier
-            .widthIn(min = 480.dp, max = 720.dp)
-            .clip(panelShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
-                )
-            )
-            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ModernSideDrawer(
+        title = "Кнопки пульта",
+        subtitle = if (isAccessibilityEnabled) {
+            "Служба New Smart активна — перехватывает Netflix, Prime, Live TV и цветные кнопки поверх любых приложений."
+        } else {
+            null
+        },
+        widthDp = 500
     ) {
-        Text(
-            text = "🎮 Переназначение кнопок пульта",
-            color = Color.White,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = if (isAccessibilityEnabled) {
-                "Служба New Smart активна — перехватывает Netflix, Prime, Live TV и цветные кнопки поверх любых приложений."
-            } else {
-                "Подсказка: включите «Спец. возможности → New Smart», чтобы перехват работал поверх всех приложений."
-            },
-            color = if (isAccessibilityEnabled) Color(0xFF7DD3FC) else Color(0xFFFCD34D),
-            fontSize = 13.5.sp
-        )
-        Spacer(modifier = Modifier.height(14.dp))
+        if (!isAccessibilityEnabled) {
+            Text(
+                text = "Подсказка: включите «Спец. возможности → New Smart», чтобы перехват работал поверх всех приложений.",
+                color = GlassColors.AccentAmber,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+        }
 
         when {
             isCapturing -> {
@@ -120,30 +114,36 @@ fun RemoteButtonsOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x442563EB))
-                        .border(1.5.dp, GlassColors.BorderFocused, RoundedCornerShape(14.dp))
+                        .background(GlassColors.SelectedRowFill)
                         .padding(horizontal = 18.dp, vertical = 22.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        MenuVectorIcon(
+                            iconKey = "remote",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "🎯 Нажмите любую кнопку на пульте",
+                            text = "Нажмите любую кнопку на пульте",
                             color = Color.White,
                             fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Например: Netflix, Prime Video, Live TV, GUIDE или цветную кнопку.\nСистемные стрелки, OK, Назад, Домой и Громкость защищены.",
-                            color = GlassColors.TextSecondary,
-                            fontSize = 13.5.sp
+                            color = GlassColors.TextDim,
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.sp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.weight(1f))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Stage3Button(
-                        text = "ОТМЕНА",
+                    GlassActionButton(
+                        text = "Отмена",
                         onClick = onCancelCapture,
                         modifier = Modifier.focusRequester(mainFocus)
                     )
@@ -154,22 +154,22 @@ fun RemoteButtonsOverlay(
                 val keyLabel = RemoteButtonPolicy.describeKeyCode(activeKeyCode)
                 Text(
                     text = "Выбрана кнопка: $keyLabel — выберите действие:",
-                    color = Color(0xFF93C5FD),
+                    color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 val actionChoices = remember(quickApps) {
                     buildList {
-                        add(RemoteButtonPolicy.ACTION_LAUNCH_IPTV to "📺 Встроенное IPTV")
-                        add(RemoteButtonPolicy.ACTION_OPEN_LAMPA to "🎬 Открыть LAMPA (с прогревом TorrServe)")
-                        add(RemoteButtonPolicy.ACTION_OPEN_SMARTTUBE to "▶️ Открыть SmartTube / YouTube")
-                        add(RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE to "🎙️ ИИ-помощник (голосовой ввод)")
-                        add(RemoteButtonPolicy.ACTION_NEXT_WALLPAPER to "🖼️ Переключить HD-обои")
-                        add(RemoteButtonPolicy.ACTION_SLEEP_NOW to "🌙 Режим сна (ночные часы)")
+                        add(Triple(RemoteButtonPolicy.ACTION_LAUNCH_IPTV, "Встроенное IPTV", "desktop"))
+                        add(Triple(RemoteButtonPolicy.ACTION_OPEN_LAMPA, "Открыть LAMPA (с прогревом TorrServe)", "cinema"))
+                        add(Triple(RemoteButtonPolicy.ACTION_OPEN_SMARTTUBE, "Открыть SmartTube / YouTube", "cinema"))
+                        add(Triple(RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE, "ИИ-помощник (голосовой ввод)", "mic"))
+                        add(Triple(RemoteButtonPolicy.ACTION_NEXT_WALLPAPER, "Переключить HD-обои", "wallpaper"))
+                        add(Triple(RemoteButtonPolicy.ACTION_SLEEP_NOW, "Режим сна (ночные часы)", "sleep"))
                         quickApps.take(10).forEach { app ->
-                            add("${RemoteButtonPolicy.ACTION_OPEN_APP_PREFIX}${app.packageName}" to "📦 Открыть: ${app.label}")
+                            add(Triple("${RemoteButtonPolicy.ACTION_OPEN_APP_PREFIX}${app.packageName}", "Открыть: ${app.label}", "phone"))
                         }
                     }
                 }
@@ -177,15 +177,16 @@ fun RemoteButtonsOverlay(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(
                         items = actionChoices,
-                        key = { _, (id, _) -> id }
-                    ) { idx, (actionId, actionLabel) ->
-                        Stage3OptionRow(
+                        key = { _, (id, _, _) -> id }
+                    ) { idx, (actionId, actionLabel, actionIcon) ->
+                        GlassListOption(
                             text = actionLabel,
+                            iconKey = actionIcon,
                             onClick = {
                                 onSaveBinding(activeKeyCode, actionId, actionLabel)
                                 selectedPresetKeyCode = null
@@ -196,8 +197,8 @@ fun RemoteButtonsOverlay(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Stage3Button(
-                        text = "◄ НАЗАД К СПИСКУ",
+                    GlassActionButton(
+                        text = "Назад к списку",
                         onClick = {
                             selectedPresetKeyCode = null
                             onCancelCapture()
@@ -207,31 +208,30 @@ fun RemoteButtonsOverlay(
             }
 
             else -> {
-                Stage3OptionRow(
-                    text = "➕ Нажать и переназначить кнопку пульта (Netflix, Prime, Live TV...)",
-                    highlighted = true,
+                GlassListOption(
+                    text = "Назначить кнопку пульта",
+                    subtitle = "Нажмите кнопку на пульте: Netflix, Prime, Live TV...",
+                    iconKey = "remote",
+                    isSelected = true,
+                    showChevron = true,
                     onClick = onStartCapture,
                     modifier = Modifier.focusRequester(mainFocus)
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Быстрый выбор стандартных кнопок:",
-                    color = GlassColors.TextSecondary,
-                    fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                Stage3SectionLabel("Быстрый выбор стандартных кнопок")
+                Spacer(modifier = Modifier.height(8.dp))
                 val quickPresets = remember {
                     listOf(
-                        RemoteButtonPolicy.KEYCODE_BRANDED_NETFLIX to "🎬 Netflix",
-                        RemoteButtonPolicy.KEYCODE_BRANDED_PRIME to "📦 Prime Video",
-                        RemoteButtonPolicy.KEYCODE_BRANDED_PATCHWALL to "📺 PatchWall",
-                        170 to "📺 Live TV",
-                        183 to "🔴 Красная",
-                        184 to "🟢 Зелёная",
-                        185 to "🟡 Жёлтая",
-                        186 to "🔵 Синяя",
-                        172 to "📅 Guide"
+                        RemoteButtonPolicy.KEYCODE_BRANDED_NETFLIX to "Netflix",
+                        RemoteButtonPolicy.KEYCODE_BRANDED_PRIME to "Prime Video",
+                        RemoteButtonPolicy.KEYCODE_BRANDED_PATCHWALL to "PatchWall",
+                        170 to "Live TV",
+                        183 to "Красная",
+                        184 to "Зелёная",
+                        185 to "Жёлтая",
+                        186 to "Синяя",
+                        172 to "Guide"
                     )
                 }
                 LazyRow(
@@ -239,36 +239,36 @@ fun RemoteButtonsOverlay(
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
                     items(items = quickPresets, key = { it.first }) { (code, label) ->
-                        Stage3Button(
+                        GlassActionButton(
                             text = label,
                             onClick = { selectedPresetKeyCode = code }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 if (bindings.isEmpty()) {
                     Text(
-                        text = "Пока нет переназначенных кнопок. Нажмите «➕» выше или выберите цветную кнопку.",
-                        color = GlassColors.TextSecondary,
-                        fontSize = 14.sp
+                        text = "Пока нет переназначенных кнопок. Нажмите «Назначить кнопку пульта» выше или выберите цветную кнопку.",
+                        color = GlassColors.TextDim,
+                        fontSize = 13.5.sp,
+                        lineHeight = 18.sp
                     )
+                    Spacer(modifier = Modifier.weight(1f))
                 } else {
-                    Text(
-                        text = "Активные правила (OK — удалить правило):",
-                        color = GlassColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
+                    Stage3SectionLabel("Активные правила (OK — удалить правило)")
                     Spacer(modifier = Modifier.height(6.dp))
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 170.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(items = bindings, key = { it.keyCode }) { b ->
-                            Stage3OptionRow(
-                                text = "${b.keyLabel}  →  ${b.actionLabel}   [🗑️ Удалить]",
+                            GlassListOption(
+                                text = "${b.keyLabel}  →  ${b.actionLabel}",
+                                iconKey = "trash",
+                                trailingText = "Удалить",
                                 onClick = { onRemoveBinding(b.keyCode) }
                             )
                         }
@@ -280,9 +280,9 @@ fun RemoteButtonsOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Stage3Button(text = "◄ В НАСТРОЙКИ", onClick = onBackToSettings)
+                    GlassActionButton(text = "В настройки", onClick = onBackToSettings)
                     Spacer(modifier = Modifier.weight(1f))
-                    Stage3Button(text = "ЗАКРЫТЬ", onClick = onDismiss)
+                    GlassActionButton(text = "Закрыть", onClick = onDismiss)
                 }
             }
         }
@@ -304,72 +304,75 @@ fun UsbStorageOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
-    val panelShape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = Modifier
-            .widthIn(min = 460.dp, max = 660.dp)
-            .clip(panelShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
-                )
-            )
-            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ModernSideDrawer(
+        title = "USB-накопители",
+        subtitle = "Подключённые флешки и диски",
+        widthDp = 500
     ) {
-        Text(
-            text = "💾 Подключённые USB-накопители",
-            color = Color.White,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
         if (drives.isEmpty()) {
             Text(
                 text = "Съёмные USB-флешки или диски сейчас не обнаружены.",
-                color = GlassColors.TextSecondary,
+                color = GlassColors.TextDim,
                 fontSize = 14.5.sp
             )
         } else {
-            drives.forEach { d ->
-                val spaceText = if (d.totalGb.isNotBlank()) " · свободно ${d.freeGb} из ${d.totalGb}" else ""
-                Text(
-                    text = "• ${d.label}$spaceText",
-                    color = Color(0xFF7DD3FC),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                drives.forEach { d ->
+                    val spaceText = if (d.totalGb.isNotBlank()) "Свободно ${d.freeGb} из ${d.totalGb}" else null
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GlassColors.IdleRowFill)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = d.label,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (spaceText != null) {
+                            Spacer(modifier = Modifier.height(1.dp))
+                            Text(
+                                text = spaceText,
+                                color = GlassColors.TextDim,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = "Открыть видео и файлы с флешки:",
-            color = GlassColors.TextSecondary,
-            fontSize = 13.5.sp
-        )
+        Spacer(modifier = Modifier.height(18.dp))
+        Stage3SectionLabel("Открыть видео и файлы с флешки")
         Spacer(modifier = Modifier.height(8.dp))
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 240.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             itemsIndexed(
                 items = usbApps,
                 key = { _, app -> app.packageName }
             ) { idx, app ->
-                Stage3OptionRow(
-                    text = "▶ Открыть в ${app.label}",
+                GlassListOption(
+                    text = "Открыть в ${app.label}",
+                    iconKey = "cinema",
+                    showChevron = true,
                     onClick = { onOpenWithApp(app) },
                     modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier
                 )
             }
             item(key = "sys_storage") {
-                Stage3OptionRow(
-                    text = "⚙️ Настройки хранилища Android (безопасное извлечение USB)",
+                GlassListOption(
+                    text = "Настройки хранилища Android",
+                    subtitle = "Безопасное извлечение USB",
+                    iconKey = "sliders",
+                    showChevron = true,
                     onClick = onOpenSystemStorage,
                     modifier = if (usbApps.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier
                 )
@@ -378,7 +381,7 @@ fun UsbStorageOverlay(
 
         Spacer(modifier = Modifier.height(14.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Stage3Button(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -399,6 +402,7 @@ fun ReportIssueOverlay(
     var isFeatureMode by remember { mutableStateOf(false) }
     var selectedTag by remember(isFeatureMode) { mutableStateOf("general") }
     var isEditingText by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
     var validationHint by remember(draftText, selectedTag, isFeatureMode) { mutableStateOf<String?>(null) }
     val voiceFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
@@ -422,38 +426,38 @@ fun ReportIssueOverlay(
 
     val quickSymptoms = remember {
         listOf(
-            Triple("voice", "🎙️ Микрофон / голос", "Проблема с кнопкой микрофона или голосовым поиском"),
-            Triple("install", "📦 Установка с GitHub", "Не скачивается или не устанавливается приложение с GitHub"),
-            Triple("iptv", "📺 IPTV (звук / видео)", "Проблема в встроенном IPTV-плеере (звук, видео или кнопки пульта)"),
-            Triple("home", "🏠 Кнопка Домой / фокус", "Сбои кнопки Домой, потеря фокуса D-Pad или возврат на стоковый экран"),
-            Triple("cinema", "🎬 Открытие фильма", "Фильм не открывается в выбранном кинотеатре (Lampa / ViewBox / NUM)")
+            Triple("voice", "Микрофон / голос", "Проблема с кнопкой микрофона или голосовым поиском"),
+            Triple("install", "Установка с GitHub", "Не скачивается или не устанавливается приложение с GitHub"),
+            Triple("iptv", "IPTV (звук / видео)", "Проблема в встроенном IPTV-плеере (звук, видео или кнопки пульта)"),
+            Triple("home", "Кнопка Домой / фокус", "Сбои кнопки Домой, потеря фокуса D-Pad или возврат на стоковый экран"),
+            Triple("cinema", "Открытие фильма", "Фильм не открывается в выбранном кинотеатре (Lampa / ViewBox / NUM)")
         )
     }
 
     val quickIdeas = remember {
         listOf(
-            Triple("iptv", "📺 Новое в IPTV", "Хочу новую функцию во встроенном IPTV-плеере: "),
-            Triple("desktop", "🏠 Рабочий стол / полки", "Хочу улучшить главный экран или полки приложений: "),
-            Triple("voice", "🎙️ Голос и ИИ", "Хочу новую голосовую команду или сценарий ИИ: "),
-            Triple("remote", "🎮 Пульт и кнопки", "Хочу новое действие для кнопок пульта: "),
-            Triple("design", "✨ Дизайн / тема", "Хочу улучшить оформление или настройки экрана: ")
+            Triple("iptv", "Новое в IPTV", "Хочу новую функцию во встроенном IPTV-плеере: "),
+            Triple("desktop", "Рабочий стол / полки", "Хочу улучшить главный экран или полки приложений: "),
+            Triple("voice", "Голос и ИИ", "Хочу новую голосовую команду или сценарий ИИ: "),
+            Triple("remote", "Пульт и кнопки", "Хочу новое действие для кнопок пульта: "),
+            Triple("design", "Дизайн / тема", "Хочу улучшить оформление или настройки экрана: ")
         )
     }
 
     val activeChips = if (isFeatureMode) quickIdeas else quickSymptoms
 
-    val panelShape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = Modifier
-            .widthIn(min = 520.dp, max = 760.dp)
-            .clip(panelShape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xEE111B2E), Color(0xF50A111F))
-                )
-            )
-            .border(1.2.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ModernSideDrawer(
+        title = if (isFeatureMode) {
+            "Пожелание новой функции"
+        } else {
+            "Сообщить о неисправности"
+        },
+        subtitle = if (isFeatureMode) {
+            "ИИ-архитектор составит план, после утверждения выпустит обновление"
+        } else {
+            "Приложатся логи, коды кнопок и модель ТВ · фикс изолируется"
+        },
+        widthDp = 560
     ) {
         // Переключатель режима: Сбой (автофикс) / Идея (соразработка с утверждением владельца)
         Row(
@@ -461,52 +465,43 @@ fun ReportIssueOverlay(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Stage3Button(
-                text = if (!isFeatureMode) "✓ 🐞 Сообщить о сбое" else "🐞 Сообщить о сбое",
+            GlassActionButton(
+                text = "Сообщить о сбое",
+                highlighted = !isFeatureMode,
                 onClick = { isFeatureMode = false }
             )
-            Stage3Button(
-                text = if (isFeatureMode) "✓ 💡 Предложить идею (соавтор)" else "💡 Предложить идею (соавтор)",
+            GlassActionButton(
+                text = "Предложить идею (соавтор)",
+                highlighted = isFeatureMode,
                 onClick = { isFeatureMode = true }
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = if (isFeatureMode) {
-                "💡 Пожелание новой функции (ИИ-разработчик)"
-            } else {
-                "🐞 Сообщить о неисправности ИИ-агенту"
-            },
-            color = Color.White,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = if (isFeatureMode) {
                 "Надиктуйте или напишите, какую функцию добавить в New Smart. ИИ-архитектор составит план, а после утверждения владельцем реализует идею и выпустит обновление."
             } else {
                 "Опишите голосом или текстом, что не сработало — приложатся логи, коды нажатых кнопок и параметры ТВ. Фикс изолируется под ваше устройство."
             },
-            color = if (isFeatureMode) Color(0xFFFDE68A) else Color(0xFF93C5FD),
-            fontSize = 13.5.sp
+            color = GlassColors.TextDim,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = if (isFeatureMode) "Раздел улучшения (по желанию):" else "Быстрый выбор симптома (по желанию):",
-            color = GlassColors.TextSecondary,
-            fontSize = 13.sp
+        Spacer(modifier = Modifier.height(14.dp))
+        Stage3SectionLabel(
+            if (isFeatureMode) "Раздел улучшения (по желанию)" else "Быстрый выбор симптома (по желанию)"
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             items(items = activeChips, key = { "${isFeatureMode}_${it.first}" }) { (tag, chipLabel, templateText) ->
-                Stage3Button(
-                    text = if (selectedTag == tag) "✓ $chipLabel" else chipLabel,
+                GlassActionButton(
+                    text = chipLabel,
+                    highlighted = selectedTag == tag,
                     onClick = {
                         selectedTag = tag
                         if (draftText.isBlank() || quickSymptoms.any { it.third == draftText } || quickIdeas.any { it.third == draftText }) {
@@ -517,15 +512,21 @@ fun ReportIssueOverlay(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         if (isEditingText) {
+            val inputShape = RoundedCornerShape(14.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x520F172A))
-                    .border(2.dp, GlassColors.BorderFocused, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .onFocusChanged { isInputFocused = it.hasFocus }
+                    .clip(inputShape)
+                    .background(GlassColors.IdleRowFill)
+                    .border(
+                        1.dp,
+                        if (isInputFocused) GlassColors.FocusPillContainer else GlassColors.BorderSubtle,
+                        inputShape
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 if (draftText.isEmpty()) {
                     Text(
@@ -534,14 +535,14 @@ fun ReportIssueOverlay(
                         } else {
                             "Например: при нажатии микрофона в IPTV ничего не происходит..."
                         },
-                        color = GlassColors.TextSecondary,
+                        color = GlassColors.TextDim,
                         fontSize = 14.5.sp
                     )
                 }
                 BasicTextField(
                     value = draftText,
                     onValueChange = onDraftChange,
-                    cursorBrush = SolidColor(GlassColors.AccentCyan),
+                    cursorBrush = SolidColor(Color.White),
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
@@ -556,23 +557,26 @@ fun ReportIssueOverlay(
                 )
             }
         } else {
-            Stage3OptionRow(
+            GlassListOption(
                 text = if (draftText.isNotBlank()) {
-                    "✏️ $draftText"
+                    draftText
                 } else if (isFeatureMode) {
-                    "⌨️ Нажмите OK, чтобы написать пожелание текстом..."
+                    "Нажмите OK, чтобы написать пожелание текстом..."
                 } else {
-                    "⌨️ Нажмите OK, чтобы ввести описание текстом..."
+                    "Нажмите OK, чтобы ввести описание текстом..."
                 },
+                iconKey = "guide",
+                isSelected = draftText.isNotBlank(),
+                showChevron = true,
                 onClick = { isEditingText = true }
             )
         }
 
         if (!validationHint.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = validationHint.orEmpty(),
-                color = Color(0xFFFBBF24),
+                color = GlassColors.AccentAmber,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -582,31 +586,32 @@ fun ReportIssueOverlay(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = statusText,
-                color = Color(0xFF7DD3FC),
+                color = GlassColors.TextSecondary,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.weight(1f))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Stage3Button(
-                text = if (isListening) "🎙️ СЛУШАЮ..." else if (isFeatureMode) "🎙️ НАДИКТОВАТЬ ИДЕЮ" else "🎙️ ОПИСАТЬ ГОЛОСОМ",
+            GlassActionButton(
+                text = if (isListening) "Слушаю..." else if (isFeatureMode) "Надиктовать идею" else "Описать голосом",
                 onClick = onStartVoiceDescribe,
                 modifier = Modifier.focusRequester(voiceFocus)
             )
-            Stage3Button(
+            GlassActionButton(
                 text = if (isSending) {
-                    "⏳ ОТПРАВЛЯЮ..."
+                    "Отправляю..."
                 } else if (isFeatureMode) {
-                    "🚀 НА УТВЕРЖДЕНИЕ"
+                    "На утверждение"
                 } else {
-                    "☁️ ОТПРАВИТЬ ИИ-АГЕНТУ"
+                    "Отправить ИИ-агенту"
                 },
+                highlighted = true,
                 onClick = {
                     val desc = draftText.trim().ifBlank {
                         activeChips.firstOrNull { it.first == selectedTag }?.third.orEmpty()
@@ -618,7 +623,7 @@ fun ReportIssueOverlay(
                             "Сначала опишите проблему голосом/текстом или выберите симптом выше"
                         }
                         runCatching { voiceFocus.requestFocus() }
-                        return@Stage3Button
+                        return@GlassActionButton
                     }
                     validationHint = null
                     onSubmitReport(desc, selectedTag, isFeatureMode)
@@ -626,81 +631,7 @@ fun ReportIssueOverlay(
                 modifier = Modifier.focusRequester(sendFocus)
             )
             Spacer(modifier = Modifier.weight(1f))
-            Stage3Button(text = "◄ НАЗАД", onClick = onBackToSettings)
+            GlassActionButton(text = "Назад", onClick = onBackToSettings)
         }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun Stage3OptionRow(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false
-) {
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (highlighted) Color(0x4A2563EB) else Color(0x1EFFFFFF),
-            focusedContainerColor = Color(0x883B82F6),
-            pressedContainerColor = Color(0xAA3B82F6),
-            contentColor = Color.White,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(1.dp, if (highlighted) GlassColors.AccentBlue else Color(0x28FFFFFF)),
-                shape = shape
-            ),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 14.5.sp,
-            fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)
-        )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun Stage3Button(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = GlassColors.ButtonNormal,
-            focusedContainerColor = GlassColors.ButtonFocused,
-            pressedContainerColor = GlassColors.ButtonFocused,
-            contentColor = Color.White,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-        )
     }
 }

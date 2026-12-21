@@ -111,9 +111,9 @@ fun MoviePosterShowcase(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x420F172A))
-                .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassColors.IdleRowFill)
+                .border(1.dp, GlassColors.TopSpecularBrush, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 7.dp)
         ) {
             val typeLabel = if (focusedMovie.mediaType == "tv") "Сериал" else "Фильм"
@@ -225,9 +225,9 @@ private fun MoviePosterCard(
                 },
             shape = ClickableSurfaceDefaults.shape(cardShape),
             colors = ClickableSurfaceDefaults.colors(
-                containerColor = Color(0xFF131C2E),
-                focusedContainerColor = Color(0xFF1E3A5F),
-                pressedContainerColor = Color(0xFF1E3A5F),
+                containerColor = GlassColors.OverlayTop,
+                focusedContainerColor = GlassColors.SelectedRowFill,
+                pressedContainerColor = GlassColors.SelectedRowFill,
                 contentColor = Color.White,
                 focusedContentColor = Color.White
             ),
@@ -264,7 +264,7 @@ private fun MoviePosterCard(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                                    listOf(GlassColors.OverlayTop, GlassColors.OverlayBottom)
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -389,7 +389,6 @@ fun MovieSourcePickerOverlay(
 ) {
     val context = LocalContext.current
     val firstSourceFocus = remember { FocusRequester() }
-    val shape = RoundedCornerShape(18.dp)
     val hasFreeCinema = remember(movie.sources) {
         val cinemaIds = setOf("lampa", "viewbox", "num", "lazymedia", "hdvb", "hdvb_alfa", "cloudstream")
         movie.sources.any { it.id in cinemaIds }
@@ -400,195 +399,173 @@ fun MovieSourcePickerOverlay(
         runCatching { firstSourceFocus.requestFocus() }
     }
 
-    Row(
-        modifier = Modifier
-            .widthIn(min = 560.dp, max = 740.dp)
-            .clip(shape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, shape)
-            .padding(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.Top
+    GlassPanelContainer(
+        title = "Где смотреть",
+        headerIconKey = "cinema",
+        maxWidthDp = 740
     ) {
-        // Левая колонка — крупный HD-постер фильма
-        Box(
-            modifier = Modifier
-                .size(width = 160.dp, height = 240.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF131C2E))
-                .border(1.dp, GlassColors.BorderSubtle, RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            if (!movie.posterUrl.isNullOrBlank()) {
-                val request = remember(movie.posterUrl) {
-                    ImageRequest.Builder(context)
-                        .data(movie.posterUrl)
-                        .size(Size(300, 450))
-                        .allowRgb565(true)
-                        .crossfade(180)
-                        .allowHardware(true)
-                        .build()
-                }
-                AsyncImage(
-                    model = request,
-                    contentDescription = movie.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = movie.title,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-
-        // Правая колонка — описание + кнопки выбора приложения-агрегатора
-        Column(modifier = Modifier.weight(1f)) {
-            val typeStr = if (movie.mediaType == "tv") "Сериал" else "Фильм"
-            val yearStr = if (movie.year.isNotBlank()) " (${movie.year})" else ""
-            val ratingStr = if (movie.rating > 0.1) "  ·  ★ ${String.format(Locale.US, "%.1f", movie.rating)}" else ""
-
-            Text(
-                text = "${movie.title}$yearStr",
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "$typeStr$ratingStr",
-                color = GlassColors.AccentBlue,
-                fontSize = 14.sp
-            )
-
-            if (movie.overview.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 72.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
+            // Левая колонка — крупный HD-постер фильма
+            Box(
+                modifier = Modifier
+                    .size(width = 160.dp, height = 240.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(GlassColors.IdleRowFill),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!movie.posterUrl.isNullOrBlank()) {
+                    val request = remember(movie.posterUrl) {
+                        ImageRequest.Builder(context)
+                            .data(movie.posterUrl)
+                            .size(Size(300, 450))
+                            .allowRgb565(true)
+                            .crossfade(180)
+                            .allowHardware(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = movie.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
                     Text(
-                        text = movie.overview,
-                        color = GlassColors.TextSecondary,
-                        fontSize = 13.5.sp,
-                        lineHeight = 18.sp
+                        text = movie.title,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(10.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Открыть в приложении:",
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            // Правая колонка — описание + кнопки выбора приложения-агрегатора
+            Column(modifier = Modifier.weight(1f)) {
+                val typeStr = if (movie.mediaType == "tv") "Сериал" else "Фильм"
+                val yearStr = if (movie.year.isNotBlank()) " (${movie.year})" else ""
+                val ratingStr = if (movie.rating > 0.1) "  ·  ★ ${String.format(Locale.US, "%.1f", movie.rating)}" else ""
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 190.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(
-                    items = movie.sources,
-                    key = { _, src -> src.packageName }
-                ) { idx, src ->
-                    val btnShape = RoundedCornerShape(12.dp)
-                    val accent = Color(src.badgeColorHex)
-                    Surface(
-                        onClick = { onSelectSource(src) },
+                Text(
+                    text = "${movie.title}$yearStr",
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$typeStr$ratingStr",
+                    color = GlassColors.TextDim,
+                    fontSize = 14.sp
+                )
+
+                if (movie.overview.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (idx == 0) Modifier.focusRequester(firstSourceFocus) else Modifier),
-                        shape = ClickableSurfaceDefaults.shape(btnShape),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = accent.copy(alpha = 0.22f),
-                            focusedContainerColor = accent.copy(alpha = 0.85f),
-                            pressedContainerColor = accent,
-                            contentColor = Color.White,
-                            focusedContentColor = Color.White
-                        ),
-                        border = ClickableSurfaceDefaults.border(
-                            border = Border(BorderStroke(1.dp, accent.copy(alpha = 0.55f)), shape = btnShape),
-                            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = btnShape)
-                        ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+                            .heightIn(max = 72.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Text(
+                            text = movie.overview,
+                            color = GlassColors.TextMuted,
+                            fontSize = 13.5.sp,
+                            lineHeight = 18.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Открыть в приложении",
+                    color = GlassColors.TextDim,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 190.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(
+                        items = movie.sources,
+                        key = { _, src -> src.packageName }
+                    ) { idx, src ->
+                        val accent = Color(src.badgeColorHex)
+                        GlassSourceCard(
+                            onClick = { onSelectSource(src) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (idx == 0) Modifier.focusRequester(firstSourceFocus) else Modifier)
+                        ) { isFocused ->
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
                                     .clip(CircleShape)
                                     .background(accent)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "▶  Смотреть в ${src.label}",
-                                color = Color.White,
+                                text = "Смотреть в ${src.label}",
+                                color = if (isFocused) GlassColors.FocusPillContent else Color.White,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
-            }
 
-            if (!hasFreeCinema) {
-                if (movie.sources.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                if (!hasFreeCinema) {
+                    if (movie.sources.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                    GlassSourceCard(
+                        onClick = onQuickInstallLampa,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (movie.sources.isEmpty()) Modifier.focusRequester(firstSourceFocus) else Modifier)
+                    ) { isFocused ->
+                        MenuVectorIcon(
+                            iconKey = if (isInstallingLampa) "update" else "sparkles",
+                            tint = if (isFocused) GlassColors.FocusPillContent else Color(0xFFCBD5E1),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = if (isInstallingLampa) {
+                                "Устанавливаю Lampa и настройки..."
+                            } else {
+                                "Установить Lampa в 1 клик (бесплатно)"
+                            },
+                            color = if (isFocused) GlassColors.FocusPillContent else Color.White,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
-                val installShape = RoundedCornerShape(12.dp)
-                Surface(
-                    onClick = onQuickInstallLampa,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (movie.sources.isEmpty()) Modifier.focusRequester(firstSourceFocus) else Modifier),
-                    shape = ClickableSurfaceDefaults.shape(installShape),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color(0x440EA5E9),
-                        focusedContainerColor = Color(0xCC0284C7),
-                        pressedContainerColor = Color(0xFF0284C7),
-                        contentColor = Color.White,
-                        focusedContentColor = Color.White
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = Border(BorderStroke(1.dp, Color(0x8838BDF8)), shape = installShape),
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = installShape)
-                    ),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (isInstallingLampa) {
-                            "⏳ Устанавливаю Lampa и настройки..."
-                        } else {
-                            "⬇️ Установить Lampa в 1 клик (бесплатно)"
-                        },
-                        color = Color.White,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
+                    GlassActionButton(text = "К постерам", onClick = onBackToPosters)
+                    GlassActionButton(text = "Закрыть", onClick = onDismiss)
                 }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                SourceDialogButton(text = "◀ К ПОСТЕРАМ", onClick = onBackToPosters)
-                SourceDialogButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
             }
         }
     }
@@ -599,122 +576,79 @@ fun MovieSourcePickerOverlay(
 fun AggregatorCatalogOverlay(
     catalog: List<AggregatorInstallItem>,
     installingId: String?,
+    coreStackStatus: com.example.smarttvtuner.CoreStackStatus = com.example.smarttvtuner.CoreStackStatus(),
+    isBootstrappingCoreStack: Boolean = false,
+    coreStackProgressText: String? = null,
+    onBootstrapCoreStackAll: () -> Unit = {},
     onInstallOrOpen: (AggregatorInstallItem) -> Unit,
     onApplyLampaPreset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val firstFocus = remember { FocusRequester() }
-    val shape = RoundedCornerShape(18.dp)
 
     LaunchedEffect(Unit) {
         delay(50)
         runCatching { firstFocus.requestFocus() }
     }
 
-    Column(
-        modifier = Modifier
-            .widthIn(min = 480.dp, max = 660.dp)
-            .clip(shape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, shape)
-            .padding(horizontal = 22.dp, vertical = 18.dp)
+    ModernSideDrawer(
+        title = "Кино-агрегаторы и база",
+        subtitle = "IPTV · Lampa · TorrServe · SmartTube — автонастройка в 1 нажатие",
+        widthDp = 520
     ) {
-        Text(
-            text = "Кино-агрегаторы для голосового поиска",
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
+        GlassListOption(
+            text = when {
+                isBootstrappingCoreStack -> "Настраиваю базу 4-в-1..."
+                coreStackStatus.isComplete -> "Синхронизировать базу 4-в-1"
+                else -> "Установить и настроить базу 4-в-1"
+            },
+            subtitle = coreStackProgressText ?: if (coreStackStatus.isComplete) {
+                "Пресет Lampa (127.0.0.1:8090) + RAM-кэш TorrServe ${coreStackStatus.recommendedTorrServeCacheMb} МБ"
+            } else {
+                "Доустановит Lampa, TorrServe (${coreStackStatus.recommendedTorrServeCacheMb} МБ) и SmartTube"
+            },
+            iconKey = if (coreStackStatus.isComplete && !isBootstrappingCoreStack) "check" else "sparkles",
+            isSelected = coreStackStatus.isComplete,
+            trailingText = coreStackStatus.summaryBadge,
+            onClick = onBootstrapCoreStackAll,
+            modifier = Modifier.focusRequester(firstFocus)
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Все установленные агрегаторы автоматически подключаются к витрине постеров",
-            color = GlassColors.AccentBlue,
-            fontSize = 14.sp
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 310.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             itemsIndexed(
                 items = catalog,
                 key = { _, item -> item.id }
-            ) { idx, item ->
-                val itemShape = RoundedCornerShape(12.dp)
+            ) { _, item ->
                 val isInstalling = installingId == item.id
-                val badgeText = when {
-                    isInstalling -> "⏳ Установка..."
-                    item.isInstalled -> "✓ Установлен"
-                    else -> "⬇ Установить"
+                val statusText = when {
+                    isInstalling -> "Устанавливаю..."
+                    item.isInstalled -> "Установлено"
+                    else -> "Не установлено"
                 }
-                val badgeColor = when {
-                    isInstalling -> Color(0xFFF59E0B)
-                    item.isInstalled -> Color(0xFF10B981)
-                    else -> Color(0xFF38BDF8)
+                val actionText = when {
+                    isInstalling -> null
+                    item.isInstalled -> "Открыть"
+                    else -> "Установить"
                 }
 
-                Surface(
-                    onClick = { onInstallOrOpen(item) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier),
-                    shape = ClickableSurfaceDefaults.shape(itemShape),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (item.isInstalled) Color(0x2410B981) else Color(0x1EFFFFFF),
-                        focusedContainerColor = Color(0x883B82F6),
-                        pressedContainerColor = Color(0xAA3B82F6),
-                        contentColor = Color.White,
-                        focusedContentColor = Color.White
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = Border(BorderStroke(1.dp, Color(0x28FFFFFF)), shape = itemShape),
-                        focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = itemShape)
-                    ),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                color = Color.White,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = item.description,
-                                color = GlassColors.TextSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(badgeColor.copy(alpha = 0.25f))
-                                .border(1.dp, badgeColor.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = badgeText,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                GlassListOption(
+                    text = item.title,
+                    subtitle = statusText,
+                    iconKey = if (item.isInstalled) "check" else "cinema",
+                    trailingText = actionText,
+                    onClick = { onInstallOrOpen(item) }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         val isLampaInstalled = catalog.any { it.id == "lampa" && it.isInstalled }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -722,44 +656,52 @@ fun AggregatorCatalogOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isLampaInstalled) {
-                SourceDialogButton(text = "⚙️ ПРЕСЕТ LAMPA (GITHUB)", onClick = onApplyLampaPreset)
+                GlassActionButton(text = "Пресет Lampa (GitHub)", onClick = onApplyLampaPreset)
             } else {
                 Spacer(modifier = Modifier.width(1.dp))
             }
-            SourceDialogButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
 
+/**
+ * Карточка-кнопка в стиле Obsidian / Google TV: в покое — едва заметная заливка без рамки,
+ * в фокусе — светлая «таблетка» с тёмным текстом (цвета контента переключает вызывающий код по isFocused).
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SourceDialogButton(
-    text: String,
-    onClick: () -> Unit
+private fun GlassSourceCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.RowScope.(isFocused: Boolean) -> Unit
 ) {
-    val btnShape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
+    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(btnShape),
+        modifier = modifier.onFocusChanged { isFocused = it.isFocused },
+        shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = GlassColors.ButtonNormal,
-            focusedContainerColor = GlassColors.ButtonFocused,
-            pressedContainerColor = GlassColors.ButtonFocused,
+            containerColor = GlassColors.SelectedRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
+            pressedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = btnShape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = btnShape)
+            border = Border.None,
+            focusedBorder = Border.None
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
     ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            content(isFocused)
+        }
     }
 }

@@ -1,6 +1,5 @@
 package com.example.smarttvtuner.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,11 +57,12 @@ fun WhatsNewOverlay(
         runCatching { okFocus.requestFocus() }
     }
 
-    val cardShape = RoundedCornerShape(13.dp)
+    val cardShape = RoundedCornerShape(16.dp)
     GlassPanelContainer(
-        title = "✨ New Smart обновился до v${release.versionName}",
+        title = "Что нового в v${release.versionName}",
         subtitle = release.headline,
-        maxWidthDp = 700
+        headerIconKey = "sparkles",
+        maxWidthDp = 760
     ) {
         LazyColumn(
             modifier = Modifier
@@ -74,66 +76,88 @@ fun WhatsNewOverlay(
                 key = { idx, tip -> "${idx}_${tip.title}" },
                 contentType = { _, _ -> "whats_new_tip" }
             ) { _, tip ->
+                var isFocused by remember { mutableStateOf(false) }
                 Surface(
                     onClick = {},
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused },
                     shape = ClickableSurfaceDefaults.shape(cardShape),
                     colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color(0x221E293B),
-                        focusedContainerColor = Color(0x522563EB),
-                        pressedContainerColor = Color(0x522563EB),
+                        containerColor = GlassColors.IdleRowFill,
+                        focusedContainerColor = GlassColors.FocusPillContainer,
+                        pressedContainerColor = GlassColors.FocusPillContainer,
                         contentColor = Color.White,
-                        focusedContentColor = Color.White
+                        focusedContentColor = GlassColors.FocusPillContent
                     ),
                     border = ClickableSurfaceDefaults.border(
-                        border = Border(BorderStroke(1.dp, Color(0x2AFFFFFF)), shape = cardShape),
-                        focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = cardShape)
+                        border = Border.None,
+                        focusedBorder = Border.None
                     ),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f)
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = "${tip.emoji} ${tip.title}",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = tip.description,
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "👉 Как пользоваться: ${tip.howToUse}",
-                            color = Color(0xFF7DD3FC),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            lineHeight = 17.5.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isFocused) Color(0x140D1117) else Color(0x14FFFFFF)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MenuVectorIcon(
+                                iconKey = pickTipIconKey(tip.title),
+                                tint = if (isFocused) GlassColors.FocusPillContent else Color(0xFFE2E8F0),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stripLeadingEmoji(tip.title),
+                                color = if (isFocused) GlassColors.FocusPillContent else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = tip.description,
+                                color = if (isFocused) GlassColors.FocusPillSubtitle else Color(0xFFCBD5E1),
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = "Как пользоваться: ${tip.howToUse}",
+                                color = if (isFocused) GlassColors.FocusPillContent else GlassColors.BorderFocused,
+                                fontSize = 12.8.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 17.sp
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassActionButton(
-                text = "📖 ВСЕ ПОДСКАЗКИ",
+                text = "Все подсказки",
                 onClick = onOpenUserGuide
             )
             GlassActionButton(
-                text = "✅ ПОНЯТНО, СМОТРЕТЬ ТВ",
+                text = "Понятно, смотреть ТВ",
                 highlighted = true,
                 onClick = onDismiss,
                 modifier = Modifier.focusRequester(okFocus)
@@ -145,181 +169,375 @@ fun WhatsNewOverlay(
 @Composable
 fun WelcomeWizardOverlay(
     launcherState: DefaultLauncherState,
+    weatherCity: String,
+    weatherTemp: String,
+    weatherConditionTag: String,
     isLampaInstalled: Boolean,
+    isTorrServeInstalled: Boolean = false,
     isSmartTubeInstalled: Boolean,
+    coreStackStatus: com.example.smarttvtuner.CoreStackStatus = com.example.smarttvtuner.CoreStackStatus(),
+    isBootstrappingCoreStack: Boolean = false,
+    coreStackProgressText: String? = null,
     installingAggregatorId: String?,
+    isCityVoiceListening: Boolean,
+    onboardingVoiceStatus: String?,
+    onboardingVoicePassed: Boolean,
+    onboardingVoiceFailed: Boolean,
     onOpenRestrictedSettings: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onSetDefaultLauncher: () -> Unit,
     onInstallLampa: () -> Unit,
+    onInstallTorrServe: () -> Unit = {},
     onInstallSmartTube: () -> Unit,
-    onTestVoice: () -> Unit,
+    onBootstrapCoreStackAll: () -> Unit = {},
+    onVoicePickCity: () -> Unit,
+    onAutoDetectCityNoMic: () -> Unit,
+    onOpenCityPicker: () -> Unit,
     onFinish: () -> Unit
 ) {
     var step by remember { mutableIntStateOf(0) }
     val primaryFocus = remember { FocusRequester() }
+    val finishFocus = remember { FocusRequester() }
 
     LaunchedEffect(step) {
         delay(60)
         runCatching { primaryFocus.requestFocus() }
     }
 
-    val stepTitle = when (step) {
-        0 -> "👋 Добро пожаловать в New Smart! · Шаг 1 из 3"
-        1 -> "🎬 Кино и YouTube без рекламы · Шаг 2 из 3"
-        else -> "🎙️ Пульт и голосовой поиск · Шаг 3 из 3"
+    LaunchedEffect(onboardingVoicePassed, step) {
+        if (step == 2 && onboardingVoicePassed) {
+            delay(80)
+            runCatching { finishFocus.requestFocus() }
+        }
     }
-    val stepSubtitle = when (step) {
-        0 -> "Сделайте экран «Домой» удобным: нажмите кнопку ниже, чтобы запускать New Smart сразу"
-        1 -> "Установите бесплатный кинотеатр и YouTube без рекламы в 1 клик"
-        else -> "Запомните 3 простых действия на пульте — и всё готово к просмотру"
+
+    val heroTitle = when (step) {
+        0 -> "Главный экран ТВ"
+        1 -> "Базовый стек: ТВ, кино и YouTube"
+        else -> "Для какого города показывать погоду?"
+    }
+    val heroSubtitle = when (step) {
+        0 -> "Настройте запуск New Smart по кнопке «Домой», чтобы не искать приложение каждый раз."
+        1 -> "Встроенное IPTV уже работает. В одно нажатие доустановим Lampa, TorrServe (${coreStackStatus.recommendedTorrServeCacheMb} МБ RAM) и SmartTube и свяжем их."
+        else -> "Назовите город голосом — мы сразу настроим погоду и проверим микрофон пульта."
+    }
+    val heroIconKey = when (step) {
+        0 -> "home"
+        1 -> "cinema"
+        else -> "mic"
     }
 
     GlassPanelContainer(
-        title = stepTitle,
-        subtitle = stepSubtitle,
-        maxWidthDp = 660
+        title = "",
+        maxWidthDp = 840
     ) {
-        // Индикатор шагов
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(bottom = 10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            repeat(3) { idx ->
+            // Левая колонка Hero: прогресс шагов + крупный визуал + спокойная типографика
+            Column(
+                modifier = Modifier.weight(0.43f),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(3) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = if (idx == step) 30.dp else 8.dp, height = 6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx == step) GlassColors.FocusPillContainer else Color(0x36FFFFFF)
+                                )
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Шаг ${step + 1} из 3",
+                        color = GlassColors.TextDim,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(width = if (idx == step) 28.dp else 10.dp, height = 8.dp)
-                        .clip(CircleShape)
-                        .background(if (idx == step) GlassColors.AccentCyan else Color(0x44FFFFFF))
-                )
-            }
-        }
-
-        when (step) {
-            0 -> {
-                if (launcherState.isEffectivelyActive) {
-                    GlassListOption(
-                        text = "✅ New Smart уже работает как главный экран ТВ!",
-                        isSelected = true,
-                        onClick = { step = 1 },
-                        modifier = Modifier.focusRequester(primaryFocus)
-                    )
-                } else if (launcherState.needsRestrictedSettingsHint) {
-                    Text(
-                        text = "На этом телевизоре (${launcherState.osDisplayName}) достаточно выполнить 2 простых шага:",
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    GlassListOption(
-                        text = "Шаг 1. Откройте карточку приложения → нажмите ⋮ (справа вверху) → Разрешить настройки",
-                        onClick = onOpenRestrictedSettings,
-                        modifier = Modifier.focusRequester(primaryFocus)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    GlassListOption(
-                        text = "Шаг 2. Включите пункт «New Smart» в списке помощников кнопки «Домой»",
-                        onClick = onOpenAccessibility
-                    )
-                } else {
-                    GlassListOption(
-                        text = "🏠 Сделать New Smart главным экраном (в 1 нажатие)",
-                        isSelected = true,
-                        onClick = onSetDefaultLauncher,
-                        modifier = Modifier.focusRequester(primaryFocus)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0x16FFFFFF)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    GlassActionButton(text = "ПРОПУСТИТЬ НАСТРОЙКУ", onClick = onFinish)
-                    GlassActionButton(
-                        text = "ДАЛЕЕ →",
-                        highlighted = true,
-                        onClick = { step = 1 }
-                    )
-                }
-            }
-
-            1 -> {
-                val lampaLabel = when {
-                    installingAggregatorId == "lampa" -> "⏳ Устанавливаю Lampa и готовый пресет фильмов..."
-                    isLampaInstalled -> "✅ Lampa уже установлена (кино, сериалы, новинки)"
-                    else -> "⬇️ Установить Lampa в 1 клик (фильмы и сериалы с готовыми настройками)"
-                }
-                val stLabel = when {
-                    installingAggregatorId == "smarttube" -> "⏳ Устанавливаю SmartTube..."
-                    isSmartTubeInstalled -> "✅ SmartTube уже установлен (YouTube без рекламы)"
-                    else -> "⬇️ Установить SmartTube (YouTube без рекламы)"
-                }
-
-                GlassListOption(
-                    text = lampaLabel,
-                    isSelected = isLampaInstalled,
-                    onClick = onInstallLampa,
-                    modifier = Modifier.focusRequester(primaryFocus)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                GlassListOption(
-                    text = stLabel,
-                    isSelected = isSmartTubeInstalled,
-                    onClick = onInstallSmartTube
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    GlassActionButton(text = "← НАЗАД", onClick = { step = 0 })
-                    GlassActionButton(
-                        text = "ДАЛЕЕ →",
-                        highlighted = true,
-                        onClick = { step = 2 }
-                    )
-                }
-            }
-
-            else -> {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "• 🎙️ Кнопка микрофона на пульте (или ✨ вверху экрана) — скажите название фильма, и мы сразу покажем постеры.",
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "• ▲ Вверх с главного экрана — ТВ-каналы без настроек, прогноз погоды, смена красивых обоев и настройки.",
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 14.sp
-                    )
-                    Text(
-                        text = "• Долгое нажатие OK на любой плитке — закрепить в Избранном, передвинуть или скрыть лишнее.",
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 14.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassActionButton(text = "← НАЗАД", onClick = { step = 1 })
-                        GlassActionButton(text = "🎙️ ПРОВЕРИТЬ ГОЛОС", onClick = onTestVoice)
+                    if (step == 2) {
+                        WeatherVectorIcon(
+                            conditionTag = weatherConditionTag,
+                            modifier = Modifier.size(54.dp)
+                        )
+                    } else {
+                        MenuVectorIcon(
+                            iconKey = heroIconKey,
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
                     }
-                    GlassActionButton(
-                        text = "🎉 НАЧАТЬ СМОТРЕТЬ ТВ",
-                        highlighted = true,
-                        onClick = onFinish,
-                        modifier = Modifier.focusRequester(primaryFocus)
+                }
+
+                Text(
+                    text = heroTitle,
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    lineHeight = 29.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = heroSubtitle,
+                    color = GlassColors.TextDim,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+
+                if (step == 2) {
+                    val tempBadge = if (weatherTemp.isNotBlank() && weatherTemp != "--°C") " · $weatherTemp" else ""
+                    Text(
+                        text = "Сейчас: $weatherCity$tempBadge",
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x16FFFFFF))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                }
+            }
+
+            // Правая колонка: чистые действия без лишних рамок
+            Column(
+                modifier = Modifier.weight(0.57f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (step) {
+                    0 -> {
+                        if (launcherState.isEffectivelyActive) {
+                            GlassListOption(
+                                text = "New Smart уже главный экран",
+                                subtitle = "Нажмите OK, чтобы перейти дальше",
+                                iconKey = "check",
+                                isSelected = true,
+                                onClick = { step = 1 },
+                                modifier = Modifier.focusRequester(primaryFocus)
+                            )
+                        } else if (launcherState.needsRestrictedSettingsHint) {
+                            GlassListOption(
+                                text = "Разрешить ограниченные настройки",
+                                subtitle = "Откройте карточку приложения → ⋮ → Разрешить",
+                                iconKey = "sliders",
+                                onClick = onOpenRestrictedSettings,
+                                modifier = Modifier.focusRequester(primaryFocus)
+                            )
+                            GlassListOption(
+                                text = "Включить перехват кнопки «Домой»",
+                                subtitle = "Откроется список специальных возможностей",
+                                iconKey = "home",
+                                onClick = onOpenAccessibility
+                            )
+                        } else {
+                            GlassListOption(
+                                text = "Сделать главным экраном",
+                                subtitle = "Включается автоматически в одно нажатие",
+                                iconKey = "home",
+                                isSelected = true,
+                                onClick = onSetDefaultLauncher,
+                                modifier = Modifier.focusRequester(primaryFocus)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassActionButton(text = "Пропустить", onClick = onFinish)
+                            GlassActionButton(
+                                text = "Далее",
+                                highlighted = true,
+                                onClick = { step = 1 }
+                            )
+                        }
+                    }
+
+                    1 -> {
+                        val lampaSub = when {
+                            installingAggregatorId == "lampa" -> "Скачиваю и настраиваю пресет..."
+                            isLampaInstalled -> "Установлена · связка с 127.0.0.1:8090"
+                            else -> "Фильмы, сериалы и новинки в HD"
+                        }
+                        val tsSub = when {
+                            installingAggregatorId == "torrserve" -> "Скачиваю TorrServe MatriX..."
+                            isTorrServeInstalled && coreStackStatus.torrServeTuned -> "Настроен · RAM-кэш ${coreStackStatus.recommendedTorrServeCacheMb} МБ"
+                            isTorrServeInstalled -> "Установлен · автонастройка кэша ${coreStackStatus.recommendedTorrServeCacheMb} МБ"
+                            else -> "Торрент-движок для Lampa (${coreStackStatus.recommendedTorrServeCacheMb} МБ RAM)"
+                        }
+                        val stSub = when {
+                            installingAggregatorId == "smarttube" -> "Идёт установка..."
+                            isSmartTubeInstalled -> "Уже установлен"
+                            else -> "YouTube без рекламы и со спонсор-блоком"
+                        }
+
+                        GlassListOption(
+                            text = when {
+                                isBootstrappingCoreStack -> "Настраиваю базу..."
+                                coreStackStatus.isComplete -> "База готова (4/4) — синхронизировать"
+                                else -> "Установить и настроить всё сразу"
+                            },
+                            subtitle = coreStackProgressText ?: if (coreStackStatus.isComplete) {
+                                "Обновить пресет Lampa и RAM-кэш TorrServe"
+                            } else {
+                                "IPTV (✓) + Lampa + TorrServe + SmartTube в 1 клик"
+                            },
+                            iconKey = if (coreStackStatus.isComplete && !isBootstrappingCoreStack) "check" else "sparkles",
+                            isSelected = coreStackStatus.isComplete,
+                            trailingText = coreStackStatus.summaryBadge,
+                            onClick = onBootstrapCoreStackAll,
+                            modifier = Modifier.focusRequester(primaryFocus)
+                        )
+                        GlassListOption(
+                            text = if (isLampaInstalled) "Lampa установлена" else "Установить Lampa",
+                            subtitle = lampaSub,
+                            iconKey = if (isLampaInstalled) "check" else "cinema",
+                            isSelected = isLampaInstalled,
+                            onClick = onInstallLampa
+                        )
+                        GlassListOption(
+                            text = if (isTorrServeInstalled) "TorrServe установлен" else "Установить TorrServe",
+                            subtitle = tsSub,
+                            iconKey = if (isTorrServeInstalled) "check" else "update",
+                            isSelected = isTorrServeInstalled,
+                            onClick = onInstallTorrServe
+                        )
+                        GlassListOption(
+                            text = if (isSmartTubeInstalled) "SmartTube установлен" else "Установить SmartTube",
+                            subtitle = stSub,
+                            iconKey = if (isSmartTubeInstalled) "check" else "sparkles",
+                            isSelected = isSmartTubeInstalled,
+                            onClick = onInstallSmartTube
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassActionButton(text = "Назад", onClick = { step = 0 })
+                            GlassActionButton(
+                                text = "Далее",
+                                highlighted = true,
+                                onClick = { step = 2 }
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val voiceTitle = when {
+                            isCityVoiceListening -> "Слушаю... Назовите город"
+                            onboardingVoicePassed -> "Голос проверен"
+                            else -> "Назвать город голосом"
+                        }
+                        val voiceSub = when {
+                            isCityVoiceListening -> "Говорите прямо в пульт (например, «Киев»)"
+                            onboardingVoicePassed -> "Город и микрофон успешно настроены"
+                            else -> "Нажмите OK или кнопку микрофона на пульте"
+                        }
+
+                        GlassListOption(
+                            text = voiceTitle,
+                            subtitle = voiceSub,
+                            iconKey = if (onboardingVoicePassed) "check" else "mic",
+                            isSelected = onboardingVoicePassed,
+                            onClick = onVoicePickCity,
+                            modifier = Modifier.focusRequester(primaryFocus)
+                        )
+                        GlassListOption(
+                            text = "Определить автоматически",
+                            subtitle = "Если пульт без микрофона",
+                            iconKey = "location",
+                            onClick = onAutoDetectCityNoMic
+                        )
+                        GlassListOption(
+                            text = "Выбрать из списка",
+                            subtitle = "Ручной выбор города",
+                            iconKey = "sliders",
+                            showChevron = true,
+                            onClick = onOpenCityPicker
+                        )
+
+                        if (!onboardingVoiceStatus.isNullOrBlank()) {
+                            val statusBg = when {
+                                onboardingVoicePassed -> Color(0x2634D399)
+                                onboardingVoiceFailed -> Color(0x26F59E0B)
+                                else -> Color(0x16FFFFFF)
+                            }
+                            val statusColor = when {
+                                onboardingVoicePassed -> GlassColors.SuccessMint
+                                onboardingVoiceFailed -> Color(0xFFFCD34D)
+                                else -> Color(0xFFE2E8F0)
+                            }
+                            Text(
+                                text = onboardingVoiceStatus,
+                                color = statusColor,
+                                fontSize = 12.8.sp,
+                                lineHeight = 17.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(statusBg)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassActionButton(text = "Назад", onClick = { step = 1 })
+                            GlassActionButton(
+                                text = "Начать смотреть ТВ",
+                                highlighted = true,
+                                onClick = onFinish,
+                                modifier = Modifier.focusRequester(finishFocus)
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private fun pickTipIconKey(title: String): String {
+    val t = title.lowercase()
+    return when {
+        t.contains("wi-fi") || t.contains("вайфай") || t.contains("сет") -> "wifi"
+        t.contains("погод") || t.contains("город") -> "location"
+        t.contains("жанр") || t.contains("lampa") || t.contains("фильм") || t.contains("кино") -> "cinema"
+        t.contains("голос") || t.contains("микрофон") -> "mic"
+        t.contains("настрой") || t.contains("подпис") -> "sliders"
+        t.contains("iptv") || t.contains("канал") -> "afr"
+        else -> "sparkles"
+    }
+}
+
+private fun stripLeadingEmoji(raw: String): String {
+    return raw.trim().replace(Regex("^[^\\p{L}\\p{N}]+"), "").trim().ifBlank { raw }
 }

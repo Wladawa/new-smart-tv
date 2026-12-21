@@ -1,9 +1,6 @@
 package com.example.smarttvtuner.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,21 +9,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,161 +61,153 @@ fun AfrSettingsOverlay(
     }
 
     val diag = afrState.diagnostics
-    val panelShape = RoundedCornerShape(18.dp)
 
-    Column(
-        modifier = Modifier
-            .widthIn(min = 660.dp, max = 820.dp)
-            .clip(panelShape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(horizontal = 22.dp, vertical = 16.dp)
+    ModernSideDrawer(
+        title = "Автофреймрейт (AFR)",
+        subtitle = "${diag.androidVersionLabel} · ${diag.systemMatchFrameRateLabel}",
+        widthDp = 520
     ) {
-        // Шапка окна AFR
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "🎞️ Автофреймрейт (AFR) для всех плееров",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${diag.androidVersionLabel} · ${diag.systemMatchFrameRateLabel}",
-                    color = GlassColors.AccentBlue,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (afrState.enabled) Color(0x3810B981) else Color(0x3864748B))
-                    .border(
-                        1.dp,
-                        if (afrState.enabled) Color(0xFF34D399) else Color(0xFF94A3B8),
-                        RoundedCornerShape(10.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = if (afrState.enabled) "AFR: ВКЛ" else "AFR: ВЫКЛ",
-                    color = if (afrState.enabled) Color(0xFFA7F3D0) else Color(0xFFCBD5E1),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Карточка диагностики дисплея и EDID ТВ
-        val infoShape = RoundedCornerShape(12.dp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(infoShape)
-                .background(Color(0x2B0F172A))
-                .border(1.dp, Color(0x3038BDF8), infoShape)
-                .padding(horizontal = 14.dp, vertical = 9.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Сейчас: ${diag.activeModeLabel}",
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (diag.tvEdidRatesSummary.isNotBlank()) {
-                    Text(
-                        text = "• ТВ (HDMI): ${diag.tvEdidRatesSummary}",
-                        color = Color(0xFF7DD3FC),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            val noteText = afrState.lastApplyReport.ifBlank { diag.recommendation }
-            if (noteText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = noteText,
-                    color = if (afrState.lastApplyReport.isNotBlank()) Color(0xFF86EFAC) else Color(0xFFFDE68A),
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Панель быстрых действий AFR
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AfrControlChip(
-                text = if (afrState.isApplyingAll) "⏳ Настраиваю..." else "⚡ Настроить AFR везде",
-                highlighted = true,
-                onClick = onApplyAllAfr,
-                modifier = Modifier.focusRequester(primaryActionFocus)
-            )
-            AfrControlChip(
-                text = if (afrState.enabled) "AFR: ВКЛ" else "AFR: ВЫКЛ",
-                highlighted = afrState.enabled,
-                onClick = onToggleAfrEnabled
-            )
-            AfrControlChip(
-                text = if (afrState.matchFractional) "23.976: ВКЛ" else "23.976: ЦЕЛ.",
-                highlighted = afrState.matchFractional,
-                onClick = onToggleMatchFractional
-            )
-            AfrControlChip(
-                text = if (afrState.allowNonSeamless) "24p: ВСЕ" else "24p: БЕСШ.",
-                highlighted = afrState.allowNonSeamless,
-                onClick = onToggleAllowNonSeamless
-            )
-            AfrControlChip(
-                text = "📺 Экран ТВ",
-                onClick = onOpenTvDisplaySettings
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            text = "Обнаруженные плееры и агрегаторы (${afrState.players.size}) — нажмите OK, чтобы открыть и проверить AFR:",
-            color = Color(0xFFCBD5E1),
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Список всех установленных плееров с поддержкой AFR
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 218.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
+            // Карточка диагностики дисплея и EDID ТВ
+            item(key = "afr_status") {
+                val infoShape = RoundedCornerShape(12.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(infoShape)
+                            .background(Color(0x16FFFFFF))
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Сейчас: ${diag.activeModeLabel}",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (afrState.enabled) "AFR включён" else "AFR выключен",
+                                color = if (afrState.enabled) GlassColors.SuccessMint else GlassColors.TextDim,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                        if (diag.tvEdidRatesSummary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "ТВ (HDMI): ${diag.tvEdidRatesSummary}",
+                                color = GlassColors.TextMuted,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    val noteText = afrState.lastApplyReport.ifBlank { diag.recommendation }
+                    if (noteText.isNotBlank()) {
+                        val hasReport = afrState.lastApplyReport.isNotBlank()
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(infoShape)
+                                .background(if (hasReport) Color(0x2634D399) else Color(0x26F59E0B))
+                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = noteText,
+                                color = if (hasReport) GlassColors.SuccessMint else Color(0xFFFCD34D),
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
+            item(key = "afr_section_actions") {
+                AfrSectionLabel(text = "Настройка")
+            }
+
+            item(key = "afr_apply_all") {
+                GlassListOption(
+                    text = if (afrState.isApplyingAll) "Настраиваю..." else "Настроить AFR везде",
+                    subtitle = "Применить автофреймрейт во всех найденных плеерах",
+                    iconKey = "afr",
+                    onClick = onApplyAllAfr,
+                    modifier = Modifier.focusRequester(primaryActionFocus)
+                )
+            }
+            item(key = "afr_toggle_enabled") {
+                GlassListOption(
+                    text = "Автофреймрейт",
+                    subtitle = "Подстраивать частоту ТВ под видео",
+                    iconKey = "sliders",
+                    trailingText = if (afrState.enabled) "Вкл" else "Выкл",
+                    isSelected = afrState.enabled,
+                    onClick = onToggleAfrEnabled
+                )
+            }
+            item(key = "afr_toggle_fractional") {
+                GlassListOption(
+                    text = "Дробная частота 23.976",
+                    subtitle = "Выкл — округлять до целых значений",
+                    iconKey = "sliders",
+                    trailingText = if (afrState.matchFractional) "Вкл" else "Целые",
+                    isSelected = afrState.matchFractional,
+                    onClick = onToggleMatchFractional
+                )
+            }
+            item(key = "afr_toggle_non_seamless") {
+                GlassListOption(
+                    text = "Режимы 24p",
+                    subtitle = if (afrState.allowNonSeamless) {
+                        "Разрешены любые, включая переключение с миганием экрана"
+                    } else {
+                        "Только бесшовные, без мигания экрана"
+                    },
+                    iconKey = "sliders",
+                    trailingText = if (afrState.allowNonSeamless) "Все" else "Бесшовные",
+                    isSelected = afrState.allowNonSeamless,
+                    onClick = onToggleAllowNonSeamless
+                )
+            }
+            item(key = "afr_tv_display") {
+                GlassListOption(
+                    text = "Экран ТВ",
+                    subtitle = "Открыть системные настройки дисплея",
+                    iconKey = "desktop",
+                    showChevron = true,
+                    onClick = onOpenTvDisplaySettings
+                )
+            }
+
+            item(key = "afr_section_players") {
+                Spacer(modifier = Modifier.height(8.dp))
+                AfrSectionLabel(
+                    text = "Обнаруженные плееры и агрегаторы (${afrState.players.size}) — нажмите OK, чтобы открыть и проверить AFR"
+                )
+            }
+
+            // Список всех установленных плееров с поддержкой AFR
             itemsIndexed(
                 items = afrState.players,
                 key = { _, item -> item.id },
@@ -227,9 +218,19 @@ fun AfrSettingsOverlay(
                     onClick = { onOpenPlayerProfile(profile) }
                 )
             }
+
+            item(key = "afr_footer_note") {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Возврат частоты на главный экран: включён",
+                    color = GlassColors.TextDim,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Нижние кнопки навигации
         Row(
@@ -237,23 +238,29 @@ fun AfrSettingsOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AfrControlChip(
-                text = "◄ В НАСТРОЙКИ",
+            GlassActionButton(
+                text = "Назад",
                 onClick = onBackToSettings
             )
             Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "Возврат частоты на главный экран: ВКЛ",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            AfrControlChip(
-                text = "ЗАКРЫТЬ",
+            GlassActionButton(
+                text = "Закрыть",
                 onClick = onDismiss
             )
         }
     }
+}
+
+@Composable
+private fun AfrSectionLabel(text: String) {
+    Text(
+        text = text,
+        color = GlassColors.TextDim,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        lineHeight = 16.sp,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 4.dp)
+    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -262,29 +269,35 @@ private fun AfrPlayerRowCard(
     profile: AfrPlayerProfile,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val badgeColor = Color(profile.badgeColorHex)
+    var isFocused by remember { mutableStateOf(false) }
+    val primaryTint = if (isFocused) GlassColors.FocusPillContent else Color.White
+    val secondaryTint = if (isFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim
+
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x22FFFFFF),
-            focusedContainerColor = Color(0x521E3A8A),
-            pressedContainerColor = Color(0x721D4ED8),
+            containerColor = GlassColors.IdleRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
+            pressedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, Color(0x28FFFFFF)), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+            border = Border.None,
+            focusedBorder = Border.None
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
-        modifier = Modifier.fillMaxWidth()
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 9.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -292,9 +305,9 @@ private fun AfrPlayerRowCard(
             ) {
                 Text(
                     text = profile.title,
-                    color = Color.White,
+                    color = primaryTint,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -303,71 +316,27 @@ private fun AfrPlayerRowCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
-                        .background(badgeColor.copy(alpha = 0.24f))
-                        .border(1.dp, badgeColor.copy(alpha = 0.72f), RoundedCornerShape(7.dp))
+                        .background(badgeColor.copy(alpha = if (isFocused) 0.20f else 0.28f))
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = profile.badgeText,
-                        color = Color.White,
+                        color = primaryTint,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = profile.setupHint,
-                color = Color(0xFFE2E8F0),
+                color = secondaryTint,
                 fontSize = 12.5.sp,
                 lineHeight = 16.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun AfrControlChip(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (highlighted) Color(0x662563EB) else GlassColors.ButtonNormal,
-            focusedContainerColor = GlassColors.ButtonFocused,
-            pressedContainerColor = GlassColors.ButtonFocused,
-            contentColor = Color.White,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(
-                    width = if (highlighted) 1.5.dp else 1.dp,
-                    color = if (highlighted) GlassColors.AccentBlue else GlassColors.BorderSubtle
-                ),
-                shape = shape
-            ),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
-        )
     }
 }

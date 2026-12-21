@@ -377,7 +377,12 @@ fun ShelvesDrawer(
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp)
     ) {
-        // 1. Закреплённая полка «ИЗБРАННОЕ»
+        // 1. Закреплённая полка «ИЗБРАННОЕ» (заголовок над плитками, как на Apple TV / Google TV)
+        Text(
+            text = "ИЗБРАННОЕ",
+            style = shelfTitleStyle,
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+        )
         val favRowHeight = (personalization.tileSizeMode.favHeightDp + 30).dp
         LazyRow(
             state = favListState,
@@ -431,12 +436,6 @@ fun ShelvesDrawer(
             }
         }
 
-        Text(
-            text = "ИЗБРАННОЕ",
-            style = shelfTitleStyle,
-            modifier = Modifier.padding(start = 6.dp, top = 1.dp, bottom = 2.dp)
-        )
-
         // 2. Раскрываемая область: РЕКОМЕНДАЦИИ LAMPA → ИСТОРИЯ → ПРОДОЛЖИТЬ ПРОСМОТР → МЕДИА И КИНОТЕАТРЫ → ВСЕ ПРИЛОЖЕНИЯ
         if (isExpanded) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -481,19 +480,19 @@ fun ShelvesDrawer(
                                     style = shelfTitleStyle
                                 )
                                 if (activeGenre != null) {
-                                    val genrePillShape = RoundedCornerShape(8.dp)
+                                    val genrePillShape = RoundedCornerShape(999.dp)
                                     Box(
                                         modifier = Modifier
                                             .clip(genrePillShape)
-                                            .background(Color(0x550EA5E9))
-                                            .border(1.dp, Color(0xCC38BDF8), genrePillShape)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            .background(GlassColors.SelectedRowFill)
+                                            .border(1.dp, GlassColors.TopSpecularBrush, genrePillShape)
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = "◀ ${activeGenre.emoji} ${activeGenre.label}",
                                             color = Color.White,
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1
                                         )
                                     }
@@ -519,9 +518,9 @@ fun ShelvesDrawer(
                                 }
                                 Text(
                                     text = "◀ сменить жанр",
-                                    color = Color(0xFF7DD3FC),
+                                    color = GlassColors.TextDim,
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1
                                 )
                             }
@@ -578,25 +577,29 @@ fun ShelvesDrawer(
                                     }
                                 } else {
                                     item(key = "lampa_genre_picker_tile", contentType = "lampa_genre_tile") {
-                                        val genreShape = RoundedCornerShape(13.dp)
+                                        val genreShape = RoundedCornerShape(14.dp)
+                                        var genreTileFocused by remember { mutableStateOf(false) }
                                         Surface(
                                             onClick = { triggerGenreCycleLeft() },
                                             modifier = Modifier
                                                 .width(108.dp)
                                                 .height(142.dp)
                                                 .focusRequester(genreTileRequester)
-                                                .onFocusChanged { if (it.isFocused) selectLowerShelf(ShelfType.RECOMMENDATIONS) },
+                                                .onFocusChanged {
+                                                    genreTileFocused = it.isFocused
+                                                    if (it.isFocused) selectLowerShelf(ShelfType.RECOMMENDATIONS)
+                                                },
                                             shape = ClickableSurfaceDefaults.shape(genreShape),
                                             colors = ClickableSurfaceDefaults.colors(
-                                                containerColor = Color(0x4A0F172A),
-                                                focusedContainerColor = Color(0xAA2563EB),
-                                                pressedContainerColor = Color(0xCC2563EB),
+                                                containerColor = GlassColors.OverlayTop.copy(alpha = 0.72f),
+                                                focusedContainerColor = GlassColors.FocusPillContainer,
+                                                pressedContainerColor = GlassColors.FocusPillContainer,
                                                 contentColor = Color.White,
-                                                focusedContentColor = Color.White
+                                                focusedContentColor = GlassColors.FocusPillContent
                                             ),
                                             border = ClickableSurfaceDefaults.border(
-                                                border = Border(BorderStroke(1.dp, Color(0x6638BDF8)), shape = genreShape),
-                                                focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = genreShape)
+                                                border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = genreShape),
+                                                focusedBorder = Border.None
                                             ),
                                             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f)
                                         ) {
@@ -614,7 +617,7 @@ fun ShelvesDrawer(
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
                                                     text = activeGenre?.label ?: "Жанр",
-                                                    color = Color.White,
+                                                    color = if (genreTileFocused) GlassColors.FocusPillContent else Color.White,
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     textAlign = TextAlign.Center,
@@ -624,7 +627,7 @@ fun ShelvesDrawer(
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Text(
                                                     text = "OK · сменить",
-                                                    color = Color(0xFF7DD3FC),
+                                                    color = if (genreTileFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     textAlign = TextAlign.Center

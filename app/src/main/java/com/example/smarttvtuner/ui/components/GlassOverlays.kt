@@ -12,9 +12,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -169,12 +171,40 @@ fun GlassOverlayHost(
     onOpenWelcomeWizard: () -> Unit = {},
     onFinishWelcomeWizard: () -> Unit = {},
     onQuickInstallLampa: () -> Unit = {},
+    onQuickInstallTorrServe: () -> Unit = {},
     onQuickInstallSmartTube: () -> Unit = {},
+    onBootstrapCoreStackAll: () -> Unit = {},
     onAutoDetectCity: () -> Unit = {},
+    onAutoDetectCityNoMic: () -> Unit = {},
+    onCycleUiThemeStyle: () -> Unit = {},
+    onRunManualSelfTest: () -> Unit = {},
+    onOpenFeatureModules: () -> Unit = {},
+    onToggleFeatureModule: (com.example.smarttvtuner.FeatureModuleId) -> Unit = {},
+    onToggleAutoPurgeUnused: () -> Unit = {},
+    onPurgeUnusedModulesNow: () -> Unit = {},
+    onInstallOrRemoveFeaturePack: (com.example.smarttvtuner.RemoteFeaturePack) -> Unit = {},
     onVoicePickCity: () -> Unit = {}
 ) {
     val overlay = state.activeOverlay
     if (overlay is ActiveOverlay.None || overlay is ActiveOverlay.IptvPlayer) return
+
+    val isSideDrawer = overlay is ActiveOverlay.Settings ||
+        overlay is ActiveOverlay.AdvancedSettings ||
+        overlay is ActiveOverlay.FeatureModules ||
+        overlay is ActiveOverlay.CityPicker ||
+        overlay is ActiveOverlay.WallpaperMode ||
+        overlay is ActiveOverlay.SleepSettings ||
+        overlay is ActiveOverlay.CardMenu ||
+        overlay is ActiveOverlay.QuickConnectivity ||
+        overlay is ActiveOverlay.DesktopPersonalization ||
+        overlay is ActiveOverlay.AfrSettings ||
+        overlay is ActiveOverlay.DefaultLauncherSetup ||
+        overlay is ActiveOverlay.RemoteButtons ||
+        overlay is ActiveOverlay.UsbStorage ||
+        overlay is ActiveOverlay.AggregatorCatalog ||
+        overlay is ActiveOverlay.MediaItemMenu ||
+        overlay is ActiveOverlay.UserGuide ||
+        overlay is ActiveOverlay.ReportIssue
 
     // Защита от «хвостового» KeyUp и автоповторов OK/Enter после долгого нажатия (onLongClick):
     // оверлей принимает подтверждение кликом только после свежего KeyDown (repeatCount == 0) уже внутри окна.
@@ -190,6 +220,7 @@ fun GlassOverlayHost(
                 is ActiveOverlay.WelcomeWizard -> onFinishWelcomeWizard()
                 is ActiveOverlay.UserGuide,
                 is ActiveOverlay.AdvancedSettings,
+                is ActiveOverlay.FeatureModules,
                 is ActiveOverlay.AfrSettings,
                 is ActiveOverlay.RemoteButtons,
                 is ActiveOverlay.DesktopPersonalization,
@@ -204,10 +235,15 @@ fun GlassOverlayHost(
             dismissOnClickOutside = false
         )
     ) {
+        val backdropModifier = if (isSideDrawer) {
+            Modifier.background(GlassColors.DrawerScrim)
+        } else {
+            Modifier.background(GlassColors.OverlayScrim)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(GlassColors.OverlayScrim)
+                .then(backdropModifier)
                 .onPreviewKeyEvent { keyEvent ->
                     val native = keyEvent.nativeKeyEvent
                     if (state.isCapturingRemoteKey && RemoteButtonPolicy.isRemappableKeyCode(native.keyCode)) {
@@ -221,7 +257,11 @@ fun GlassOverlayHost(
                         native.keyCode == AndroidKeyEvent.KEYCODE_SEARCH
                     if (isVoiceKey) {
                         if (keyEvent.type == KeyEventType.KeyDown && native.repeatCount == 0) {
-                            onStartVoice()
+                            if (overlay is ActiveOverlay.CityPicker || overlay is ActiveOverlay.WelcomeWizard) {
+                                onVoicePickCity()
+                            } else {
+                                onStartVoice()
+                            }
                         }
                         return@onPreviewKeyEvent true
                     }
@@ -252,7 +292,7 @@ fun GlassOverlayHost(
                         false
                     }
                 },
-            contentAlignment = Alignment.Center
+            contentAlignment = if (isSideDrawer) Alignment.CenterEnd else Alignment.Center
         ) {
             when (overlay) {
             is ActiveOverlay.CardMenu -> CardMenuOverlay(
@@ -315,6 +355,10 @@ fun GlassOverlayHost(
                 personalizationSummary = state.personalization.summaryBadge(),
                 connectivityStatus = state.connectivityStatus,
                 voiceGender = state.voiceGender,
+                uiThemeStyleLabel = state.uiThemeStyle.fullLabel,
+                modulesSummary = state.featureModulesOverview.summaryBadge(),
+                onCycleUiThemeStyle = onCycleUiThemeStyle,
+                onOpenFeatureModules = onOpenFeatureModules,
                 onOpenUserGuide = onOpenUserGuide,
                 onOpenDefaultLauncherSetup = onOpenDefaultLauncherSetup,
                 onOpenDesktopPersonalization = onOpenDesktopPersonalization,
@@ -330,19 +374,38 @@ fun GlassOverlayHost(
                 onDismiss = onDismiss
             )
 
+            is ActiveOverlay.FeatureModules -> FeatureModulesOverlay(
+                overview = state.featureModulesOverview,
+                onToggleModule = onToggleFeatureModule,
+                onToggleAutoPurge = onToggleAutoPurgeUnused,
+                onPurgeUnusedNow = onPurgeUnusedModulesNow,
+                onInstallOrRemovePack = onInstallOrRemoveFeaturePack,
+                onBack = onBackToSettings
+            )
+
             is ActiveOverlay.AdvancedSettings -> AdvancedSettingsOverlay(
                 afrEnabled = state.afrState.enabled,
                 afrActiveMode = state.afrState.diagnostics.activeModeLabel,
                 launcherState = state.defaultLauncherState,
                 autoDiagnosticsEnabled = state.autoDiagnosticsEnabled,
                 diagnosticsStatus = state.diagnosticsStatus,
+                selfTestSummary = state.selfTestSummary,
                 remoteBindingsCount = state.remoteBindings.size,
                 voiceGender = state.voiceGender,
+                modulesSummary = state.featureModulesOverview.summaryBadge(),
+                personalizationSummary = state.personalization.summaryBadge(),
+                bluetoothLabel = state.connectivityStatus.bluetoothLabel,
+                appVersionName = state.appVersionName,
+                onOpenFeatureModules = onOpenFeatureModules,
+                onOpenDesktopPersonalization = onOpenDesktopPersonalization,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+                onOpenWhatsNew = onOpenWhatsNew,
                 onOpenAfrSettings = onOpenAfrSettings,
                 onOpenRemoteButtons = onOpenRemoteButtons,
                 onOpenQrKeys = onOpenQrKeys,
                 onOpenDefaultLauncherSetup = onOpenDefaultLauncherSetup,
                 onOpenWelcomeWizard = onOpenWelcomeWizard,
+                onRunManualSelfTest = onRunManualSelfTest,
                 onTrimCaches = { onDismiss(); onTrimCaches() },
                 onOpenReportIssue = onOpenReportIssue,
                 onOpenAndroidSettings = { onDismiss(); onOpenAndroidSettings() },
@@ -354,18 +417,30 @@ fun GlassOverlayHost(
 
             is ActiveOverlay.WelcomeWizard -> WelcomeWizardOverlay(
                 launcherState = state.defaultLauncherState,
+                weatherCity = state.weatherCity,
+                weatherTemp = state.weatherTemp,
+                weatherConditionTag = state.weatherConditionTag,
                 isLampaInstalled = state.isLampaInstalled,
+                isTorrServeInstalled = state.isTorrServeInstalled,
                 isSmartTubeInstalled = state.isSmartTubeInstalled,
+                coreStackStatus = state.coreStackStatus,
+                isBootstrappingCoreStack = state.isBootstrappingCoreStack,
+                coreStackProgressText = state.coreStackProgressText,
                 installingAggregatorId = state.installingAggregatorId,
+                isCityVoiceListening = state.isCityVoiceListening,
+                onboardingVoiceStatus = state.onboardingVoiceStatus,
+                onboardingVoicePassed = state.onboardingVoicePassed,
+                onboardingVoiceFailed = state.onboardingVoiceFailed,
                 onOpenRestrictedSettings = onOpenRestrictedSettingsHelp,
                 onOpenAccessibility = onOpenAccessibilitySettings,
                 onSetDefaultLauncher = onSetDefaultLauncher,
                 onInstallLampa = onQuickInstallLampa,
+                onInstallTorrServe = onQuickInstallTorrServe,
                 onInstallSmartTube = onQuickInstallSmartTube,
-                onTestVoice = {
-                    onFinishWelcomeWizard()
-                    onStartVoice()
-                },
+                onBootstrapCoreStackAll = onBootstrapCoreStackAll,
+                onVoicePickCity = onVoicePickCity,
+                onAutoDetectCityNoMic = onAutoDetectCityNoMic,
+                onOpenCityPicker = onOpenCityPicker,
                 onFinish = onFinishWelcomeWizard
             )
 
@@ -478,6 +553,10 @@ fun GlassOverlayHost(
             is ActiveOverlay.AggregatorCatalog -> AggregatorCatalogOverlay(
                 catalog = state.aggregatorCatalog,
                 installingId = state.installingAggregatorId,
+                coreStackStatus = state.coreStackStatus,
+                isBootstrappingCoreStack = state.isBootstrappingCoreStack,
+                coreStackProgressText = state.coreStackProgressText,
+                onBootstrapCoreStackAll = onBootstrapCoreStackAll,
                 onInstallOrOpen = onInstallAggregator,
                 onApplyLampaPreset = onApplyLampaPreset,
                 onDismiss = onDismiss
@@ -531,36 +610,98 @@ fun GlassOverlayHost(
 }
 
 @Composable
-internal fun GlassPanelContainer(
+internal fun ModernSideDrawer(
     title: String,
     subtitle: String? = null,
-    maxWidthDp: Int = 540,
-    content: @Composable () -> Unit
+    widthDp: Int = 440,
+    content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
     Column(
         modifier = Modifier
-            .widthIn(min = 380.dp, max = maxWidthDp.dp)
+            .fillMaxHeight()
+            .width(widthDp.dp)
             .clip(shape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, shape)
-            .padding(horizontal = 22.dp, vertical = 18.dp)
+            .background(GlassColors.DrawerBrush)
+            .border(1.dp, GlassColors.TopSpecularBrush, shape)
+            .padding(horizontal = 24.dp, vertical = 22.dp)
     ) {
         Text(
             text = title,
             color = Color.White,
-            fontSize = 18.sp,
+            fontSize = 21.sp,
             fontWeight = FontWeight.Bold
         )
         if (!subtitle.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
-                color = GlassColors.AccentBlue,
-                fontSize = 14.sp
+                color = GlassColors.TextDim,
+                fontSize = 13.sp,
+                lineHeight = 17.sp
             )
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+        content()
+    }
+}
+
+@Composable
+internal fun GlassPanelContainer(
+    title: String,
+    subtitle: String? = null,
+    headerIconKey: String? = null,
+    maxWidthDp: Int = 540,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 380.dp, max = maxWidthDp.dp)
+            .clip(shape)
+            .background(GlassColors.OverlayBrush)
+            .border(1.dp, GlassColors.TopSpecularBrush, shape)
+            .padding(horizontal = 28.dp, vertical = 24.dp)
+    ) {
+        if (title.isNotBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (!headerIconKey.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0x16FFFFFF)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MenuVectorIcon(
+                            iconKey = headerIconKey,
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            color = GlassColors.TextDim,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(18.dp))
+        }
         content()
     }
 }
@@ -571,33 +712,93 @@ internal fun GlassListOption(
     text: String,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    iconKey: String? = null,
+    trailingText: String? = null,
+    showChevron: Boolean = false
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
+    var isFocused by remember { mutableStateOf(false) }
+    val primaryTint = if (isFocused) GlassColors.FocusPillContent else Color.White
+    val secondaryTint = if (isFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim
+    val iconTint = if (isFocused) GlassColors.FocusPillContent else Color(0xFFCBD5E1)
+
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color(0x363B82F6) else Color(0x1EFFFFFF),
-            focusedContainerColor = Color(0x883B82F6),
-            pressedContainerColor = Color(0xAA3B82F6),
+            containerColor = if (isSelected) GlassColors.SelectedRowFill else Color.Transparent,
+            focusedContainerColor = GlassColors.FocusPillContainer,
+            pressedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, Color(0x28FFFFFF)), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+            border = Border.None,
+            focusedBorder = Border.None
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
     ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = if (subtitle.isNullOrBlank()) 10.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!iconKey.isNullOrBlank()) {
+                MenuVectorIcon(
+                    iconKey = iconKey,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(13.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = text,
+                    color = primaryTint,
+                    fontSize = 15.sp,
+                    fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = subtitle,
+                        color = secondaryTint,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+            if (!trailingText.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = trailingText,
+                    color = secondaryTint,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            if (isSelected && !showChevron) {
+                Spacer(modifier = Modifier.width(8.dp))
+                MenuVectorIcon(
+                    iconKey = "check",
+                    tint = if (isFocused) GlassColors.FocusPillContent else GlassColors.SuccessMint,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (showChevron) {
+                Spacer(modifier = Modifier.width(6.dp))
+                MenuVectorIcon(
+                    iconKey = "chevron",
+                    tint = if (isFocused) GlassColors.FocusPillContent else GlassColors.TextDim,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
@@ -609,36 +810,38 @@ internal fun GlassActionButton(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(50)
+    var isFocused by remember { mutableStateOf(false) }
+
     Surface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { isFocused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (highlighted) Color(0x662563EB) else GlassColors.ButtonNormal,
-            focusedContainerColor = GlassColors.ButtonFocused,
-            pressedContainerColor = GlassColors.ButtonFocused,
+            containerColor = if (highlighted) Color(0x36FFFFFF) else GlassColors.SecondaryPillFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
+            pressedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
                 BorderStroke(
-                    width = if (highlighted) 1.5.dp else 1.dp,
-                    color = if (highlighted) GlassColors.AccentBlue else GlassColors.BorderSubtle
+                    width = 1.dp,
+                    color = if (highlighted) Color(0x44FFFFFF) else GlassColors.BorderSubtle
                 ),
                 shape = shape
             ),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+            focusedBorder = Border.None
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f)
     ) {
         Text(
             text = text,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            color = if (isFocused) GlassColors.FocusPillContent else Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
         )
     }
 }
@@ -660,52 +863,66 @@ private fun CardMenuOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
-    val actions = buildList<Pair<String, () -> Unit>> {
-        add((if (menu.isFavorite) "Удалить из избранного" else "Добавить в избранное") to {
-            onDismiss()
-            onToggleFavorite()
-        })
+    data class CardAction(val title: String, val iconKey: String, val onClick: () -> Unit)
+
+    val actions = buildList {
+        add(
+            CardAction(
+                if (menu.isFavorite) "Убрать из избранного" else "Добавить в избранное",
+                "star"
+            ) {
+                onDismiss()
+                onToggleFavorite()
+            }
+        )
         if (menu.position > 0) {
-            add("Переместить влево ◀" to {
+            add(CardAction("Переместить влево", "move") {
                 onDismiss()
                 onMoveLeft()
             })
         }
         if (menu.position < menu.shelfSize - 1) {
-            add("Переместить вправо ▶" to {
+            add(CardAction("Переместить вправо", "move") {
                 onDismiss()
                 onMoveRight()
             })
         }
-        add("🙈 Скрыть с рабочего стола" to {
+        add(CardAction("Скрыть с экрана", "hide") {
             onDismiss()
             onHideApp()
         })
-        add("Удалить приложение" to {
+        add(CardAction("Удалить приложение", "trash") {
             onDismiss()
             onUninstall()
         })
-        add("Голосовой помощник" to {
+        add(CardAction("Голосовой помощник", "mic") {
             onVoiceAssistant()
         })
     }
 
-    GlassPanelContainer(title = menu.item.label, maxWidthDp = 460) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            actions.forEachIndexed { index, (label, action) ->
+    ModernSideDrawer(
+        title = menu.item.label,
+        subtitle = "Управление плиткой на главном экране",
+        widthDp = 400
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            actions.forEachIndexed { index, act ->
                 GlassListOption(
-                    text = label,
-                    onClick = action,
+                    text = act.title,
+                    iconKey = act.iconKey,
+                    onClick = act.onClick,
                     modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
-            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -758,24 +975,25 @@ private fun AiAssistantOverlay(
     }
 
     GlassPanelContainer(
-        title = if (hasPosters) "Поиск фильмов и сериалов" else "ИИ-собеседник и агент New Smart",
+        title = if (hasPosters) "Поиск фильмов и сериалов" else "ИИ-ассистент New Smart",
         subtitle = status,
-        maxWidthDp = if (hasPosters) 860 else 640
+        headerIconKey = "sparkles",
+        maxWidthDp = if (hasPosters) 860 else 660
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(if (hasPosters) 54.dp else 155.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x360F172A))
-                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = if (hasPosters) 6.dp else 9.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(GlassColors.IdleRowFill)
+                .border(1.dp, GlassColors.BorderSubtle, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = if (hasPosters) 6.dp else 10.dp)
                 .verticalScroll(historyScroll)
         ) {
             Text(
                 text = history,
                 color = Color.White,
-                fontSize = if (hasPosters) 13.sp else 15.sp,
+                fontSize = if (hasPosters) 13.sp else 14.5.sp,
                 lineHeight = if (hasPosters) 16.sp else 20.sp
             )
         }
@@ -788,21 +1006,21 @@ private fun AiAssistantOverlay(
                 onSelectSource = onSelectMovieSource
             )
         } else if (suggestions.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 items(items = suggestions, key = { it }) { title ->
                     GlassActionButton(
-                        text = "🎬 $title",
+                        text = title,
                         onClick = { onSuggestionClick(title) }
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(if (hasPosters) 6.dp else 10.dp))
+        Spacer(modifier = Modifier.height(if (hasPosters) 8.dp else 12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -813,23 +1031,23 @@ private fun AiAssistantOverlay(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x520F172A))
-                        .border(2.dp, GlassColors.BorderFocused, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GlassColors.IdleRowFill)
+                        .border(1.5.dp, GlassColors.FocusPillContainer, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 11.dp)
                 ) {
                     if (queryText.isEmpty()) {
                         Text(
                             text = "Введите фразу...",
-                            color = GlassColors.TextSecondary,
-                            fontSize = 15.sp
+                            color = GlassColors.TextDim,
+                            fontSize = 14.5.sp
                         )
                     }
                     BasicTextField(
                         value = queryText,
                         onValueChange = { queryText = it },
                         singleLine = true,
-                        cursorBrush = SolidColor(GlassColors.AccentCyan),
+                        cursorBrush = SolidColor(Color.White),
                         textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(
@@ -882,35 +1100,44 @@ private fun AiAssistantOverlay(
                     )
                 }
             } else {
-                val inputShape = RoundedCornerShape(10.dp)
+                val inputShape = RoundedCornerShape(14.dp)
+                var inputBtnFocused by remember { mutableStateOf(false) }
                 Surface(
                     onClick = { isEditingText = true },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { inputBtnFocused = it.isFocused },
                     shape = ClickableSurfaceDefaults.shape(inputShape),
                     colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color(0x3D0F172A),
-                        focusedContainerColor = Color(0x5A1E3A8A),
-                        pressedContainerColor = Color(0x661E3A8A),
+                        containerColor = GlassColors.IdleRowFill,
+                        focusedContainerColor = GlassColors.FocusPillContainer,
+                        pressedContainerColor = GlassColors.FocusPillContainer,
                         contentColor = Color.White,
-                        focusedContentColor = Color.White
+                        focusedContentColor = GlassColors.FocusPillContent
                     ),
                     border = ClickableSurfaceDefaults.border(
                         border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = inputShape),
-                        focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = inputShape)
+                        focusedBorder = Border.None
                     ),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f)
                 ) {
                     Text(
                         text = queryText.ifEmpty { "Ввести запрос текстом..." },
-                        color = if (queryText.isEmpty()) GlassColors.TextSecondary else Color.White,
-                        fontSize = 15.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        color = if (inputBtnFocused) {
+                            GlassColors.FocusPillContent
+                        } else if (queryText.isEmpty()) {
+                            GlassColors.TextDim
+                        } else {
+                            Color.White
+                        },
+                        fontSize = 14.5.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                     )
                 }
             }
 
             GlassActionButton(
-                text = "СПРОСИТЬ",
+                text = "Спросить",
                 onClick = {
                     if (queryText.isNotBlank()) {
                         val sent = queryText
@@ -925,7 +1152,7 @@ private fun AiAssistantOverlay(
             )
         }
 
-        Spacer(modifier = Modifier.height(if (hasPosters) 6.dp else 12.dp))
+        Spacer(modifier = Modifier.height(if (hasPosters) 8.dp else 14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -933,15 +1160,15 @@ private fun AiAssistantOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassActionButton(
-                text = if (isListening) "🎙 СЛУШАЮ..." else "ГОЛОС",
+                text = if (isListening) "Слушаю..." else "Голос",
                 highlighted = true,
                 onClick = onStartVoice,
                 modifier = Modifier.focusRequester(micFocusRequester)
             )
-            GlassActionButton(text = "НОВЫЙ ЧАТ", onClick = onClearChat)
-            GlassActionButton(text = "КЛЮЧИ / QR", onClick = onOpenQrKeys)
+            GlassActionButton(text = "Новый чат", onClick = onClearChat)
+            GlassActionButton(text = "Ключи / QR", onClick = onOpenQrKeys)
             Spacer(modifier = Modifier.weight(1f))
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -956,6 +1183,10 @@ private fun SettingsOverlay(
     personalizationSummary: String,
     connectivityStatus: com.example.smarttvtuner.ConnectivityStatus,
     voiceGender: String,
+    uiThemeStyleLabel: String,
+    modulesSummary: String,
+    onCycleUiThemeStyle: () -> Unit,
+    onOpenFeatureModules: () -> Unit,
     onOpenUserGuide: () -> Unit,
     onOpenDefaultLauncherSetup: () -> Unit,
     onOpenDesktopPersonalization: () -> Unit,
@@ -976,64 +1207,68 @@ private fun SettingsOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
+    data class DrawerItem(
+        val title: String,
+        val subtitle: String,
+        val iconKey: String,
+        val showChevron: Boolean = true,
+        val onClick: () -> Unit
+    )
+
     val voiceLabel = if (voiceGender == "male") "Мужской" else "Женский"
     val sleepIdleText = if (sleepTimeoutMin <= 0) "выкл" else "$sleepTimeoutMin мин"
     val osName = launcherState.osDisplayName
-    val homeItem = "🏠 Главный экран · ${launcherState.shortBadge}" to onOpenDefaultLauncherSetup
 
     val items = buildList {
         if (!launcherState.isEffectivelyActive) {
-            add(homeItem)
+            add(DrawerItem("Главный экран", launcherState.shortBadge, "home", true, onOpenDefaultLauncherSetup))
         }
-        add("🎬 Установить кинотеатры (Lampa, SmartTube...)" to onOpenAggregatorCatalog)
-        add("🎨 Рабочий стол и полки · $personalizationSummary" to onOpenDesktopPersonalization)
-        add("🖼️ Обои и темы · $wallpaperModeLabel" to onOpenWallpaperModes)
-        add("📶 Wi-Fi и сеть · ${connectivityStatus.networkLabel}" to onOpenWifiSettings)
-        add("🔵 Bluetooth (пульты, наушники) · ${connectivityStatus.bluetoothLabel}" to onOpenBluetoothSettings)
-        add("🌙 Режим сна и часы · $sleepIdleText" to onOpenSleepSettings)
-        val updateLabel = if (!selfUpdateStatus.isNullOrBlank()) {
-            "🔄 $selfUpdateStatus"
-        } else {
-            "🔄 Проверить обновление · v$appVersionName"
-        }
-        add(updateLabel to onCheckSelfUpdate)
-        add("✨ Что нового в v$appVersionName (подсказки)" to onOpenWhatsNew)
-        add("🔧 Расширенные настройки (AFR, пульт, телефон QR, сбой)" to onOpenAdvancedSettings)
+        add(DrawerItem("Кинотеатры и база", "IPTV · Lampa · TorrServe · SmartTube", "cinema", true, onOpenAggregatorCatalog))
+        add(DrawerItem("Оформление окон", "$uiThemeStyleLabel (OK — сменить)", "sparkles", false, onCycleUiThemeStyle))
+        add(DrawerItem("Обои и темы", wallpaperModeLabel, "wallpaper", true, onOpenWallpaperModes))
+        add(DrawerItem("Wi-Fi и сеть", connectivityStatus.networkLabel, "wifi", true, onOpenWifiSettings))
+        add(DrawerItem("Режим сна и часы", "Автосон: $sleepIdleText", "sleep", true, onOpenSleepSettings))
+        val updateSub = if (!selfUpdateStatus.isNullOrBlank()) selfUpdateStatus else "Версия v$appVersionName"
+        add(DrawerItem("Обновления", updateSub, "update", false, onCheckSelfUpdate))
+        add(DrawerItem("Режим для продвинутых", "Модули, полки, Bluetooth, AFR, пульт", "sliders", true, onOpenAdvancedSettings))
     }
 
-    GlassPanelContainer(
-        title = "Настройки New Smart",
-        subtitle = launcherState.deviceAutoProfileSubtitle.ifBlank { "Всё уже настроено под $osName" },
-        maxWidthDp = 640
+    ModernSideDrawer(
+        title = "Настройки",
+        subtitle = launcherState.deviceAutoProfileSubtitle.ifBlank { "Профиль $osName" },
+        widthDp = 445
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 312.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             itemsIndexed(
                 items = items,
                 key = { idx, _ -> "settings_$idx" }
-            ) { index, (label, action) ->
+            ) { index, item ->
                 GlassListOption(
-                    text = label,
-                    onClick = action,
+                    text = item.title,
+                    subtitle = item.subtitle,
+                    iconKey = item.iconKey,
+                    showChevron = item.showChevron,
+                    onClick = item.onClick,
                     modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
                 )
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassActionButton(text = "🗣️ ГОЛОС: ${voiceLabel.uppercase()}", onClick = onToggleVoiceGender)
-            GlassActionButton(text = "📖 СПРАВКА", onClick = onOpenUserGuide)
+            GlassActionButton(text = "Голос: $voiceLabel", onClick = onToggleVoiceGender)
+            GlassActionButton(text = "Справка", onClick = onOpenUserGuide)
             Spacer(modifier = Modifier.weight(1f))
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -1045,13 +1280,23 @@ private fun AdvancedSettingsOverlay(
     launcherState: com.example.smarttvtuner.model.DefaultLauncherState,
     autoDiagnosticsEnabled: Boolean,
     diagnosticsStatus: String?,
+    selfTestSummary: String,
     remoteBindingsCount: Int,
     voiceGender: String,
+    modulesSummary: String = "",
+    personalizationSummary: String = "",
+    bluetoothLabel: String = "",
+    appVersionName: String = "",
+    onOpenFeatureModules: () -> Unit = {},
+    onOpenDesktopPersonalization: () -> Unit = {},
+    onOpenBluetoothSettings: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onOpenAfrSettings: () -> Unit,
     onOpenRemoteButtons: () -> Unit,
     onOpenQrKeys: () -> Unit,
     onOpenDefaultLauncherSetup: () -> Unit,
     onOpenWelcomeWizard: () -> Unit,
+    onRunManualSelfTest: () -> Unit,
     onTrimCaches: () -> Unit,
     onOpenReportIssue: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
@@ -1066,75 +1311,98 @@ private fun AdvancedSettingsOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
+    data class AdvItem(
+        val title: String,
+        val subtitle: String,
+        val iconKey: String,
+        val showChevron: Boolean = true,
+        val onClick: () -> Unit
+    )
+
     val voiceLabel = if (voiceGender == "male") "Мужской" else "Женский"
-    val afrStatusText = if (afrEnabled) "Авто · ${afrActiveMode.substringAfter("@ ").ifBlank { "ВКЛ" }}" else "Выкл"
+    val afrStatusText = if (afrEnabled) "Авто · ${afrActiveMode.substringAfter("@ ").ifBlank { "вкл" }}" else "Выключен"
     val osName = launcherState.osDisplayName
-    val cacheLabel = if (launcherState.isLowStorage) {
-        "🧹 Освободить память (свободно ${launcherState.freeStorageMb} МБ)"
+    val cacheSub = if (launcherState.isLowStorage) {
+        "Свободно ${launcherState.freeStorageMb} МБ"
     } else {
-        "🧹 Очистить кэш"
+        "Освободить временные файлы"
     }
-    val remoteLabel = if (remoteBindingsCount > 0) {
-        "🎮 Кнопки пульта · настроено $remoteBindingsCount"
+    val remoteSub = if (remoteBindingsCount > 0) {
+        "Настроено кнопок: $remoteBindingsCount"
     } else {
-        "🎮 Кнопки пульта (Netflix, Live TV, цветные)"
+        "Netflix, Live TV и цветные кнопки"
     }
-    val diagLabel = if (!diagnosticsStatus.isNullOrBlank()) {
-        "💡 Предложить идею / 🐞 Сбой · $diagnosticsStatus"
+    val diagSub = if (!diagnosticsStatus.isNullOrBlank()) {
+        diagnosticsStatus
     } else {
-        "💡 Предложить идею / 🐞 Сообщить о сбое (ИИ-агент)"
+        "Идея или отчёт ИИ-агенту"
     }
 
     val items = buildList {
-        add("🎞️ Автофреймрейт (AFR) · $afrStatusText" to onOpenAfrSettings)
-        add(remoteLabel to onOpenRemoteButtons)
-        add("📱 Подключить телефон (QR) · Голос: $voiceLabel" to onOpenQrKeys)
+        add(AdvItem("Модули и память", "$modulesSummary · автоочистка", "memory", true, onOpenFeatureModules))
+        add(AdvItem("Рабочий стол и полки", personalizationSummary, "desktop", true, onOpenDesktopPersonalization))
+        add(AdvItem("Bluetooth", "Пульты и наушники · $bluetoothLabel", "bluetooth", true, onOpenBluetoothSettings))
+        add(AdvItem("Автофреймрейт (AFR)", afrStatusText, "afr", true, onOpenAfrSettings))
+        add(AdvItem("Кнопки пульта", remoteSub, "remote", true, onOpenRemoteButtons))
+        add(AdvItem("Подключить телефон", "QR-код · Голос: $voiceLabel", "phone", true, onOpenQrKeys))
         if (launcherState.isEffectivelyActive) {
-            add("🏠 Главный экран · ${launcherState.shortBadge}" to onOpenDefaultLauncherSetup)
+            add(AdvItem("Главный экран", launcherState.shortBadge, "home", true, onOpenDefaultLauncherSetup))
         }
-        add("👋 Повторить мастер первого запуска" to onOpenWelcomeWizard)
-        add(cacheLabel to onTrimCaches)
-        add(diagLabel to onOpenReportIssue)
-        add("⚙️ Системные настройки $osName" to onOpenAndroidSettings)
+        add(AdvItem("Мастер запуска", "Повторить первичную настройку", "sparkles", true, onOpenWelcomeWizard))
+        add(AdvItem("Что нового", "Подсказки для v$appVersionName", "sparkles", true, onOpenWhatsNew))
+        add(
+            AdvItem(
+                "Самопроверка ТВ",
+                selfTestSummary.ifBlank { "Нажмите OK для диагностики 6 систем" },
+                "check",
+                false,
+                onRunManualSelfTest
+            )
+        )
+        add(AdvItem("Очистить кэш", cacheSub, "trash", false, onTrimCaches))
+        add(AdvItem("Идея или сбой", diagSub, "bug", true, onOpenReportIssue))
+        add(AdvItem("Настройки $osName", "Системное меню ТВ", "sliders", true, onOpenAndroidSettings))
     }
 
-    GlassPanelContainer(
-        title = "Расширенные настройки",
-        subtitle = "Тонкая настройка плееров, пульта, подключения с телефона и диагностики",
-        maxWidthDp = 640
+    ModernSideDrawer(
+        title = "Для продвинутых",
+        subtitle = "Модули, полки, AFR, пульт, QR и диагностика",
+        widthDp = 445
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 312.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             itemsIndexed(
                 items = items,
                 key = { idx, _ -> "adv_settings_$idx" }
-            ) { index, (label, action) ->
+            ) { index, item ->
                 GlassListOption(
-                    text = label,
-                    onClick = action,
+                    text = item.title,
+                    subtitle = item.subtitle,
+                    iconKey = item.iconKey,
+                    showChevron = item.showChevron,
+                    onClick = item.onClick,
                     modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
                 )
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassActionButton(text = "◄ НАЗАД", onClick = onBackToSettings)
+            GlassActionButton(text = "Назад", onClick = onBackToSettings)
             GlassActionButton(
-                text = if (autoDiagnosticsEnabled) "📡 АВТОЛОГИ: ВКЛ" else "📡 АВТОЛОГИ: ВЫКЛ",
+                text = if (autoDiagnosticsEnabled) "Логи: вкл" else "Логи: выкл",
                 onClick = onToggleAutoDiagnostics
             )
-            GlassActionButton(text = "📖 СПРАВКА", onClick = onOpenUserGuide)
             Spacer(modifier = Modifier.weight(1f))
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -1153,84 +1421,129 @@ private fun UserGuideOverlay(
 
     val sections = remember {
         listOf(
-            "🏠 Главный экран и полки" to
-                "Нажимайте ▼ с полки «ИЗБРАННОЕ», чтобы открыть «РЕКОМЕНДАЦИИ LAMPA», «ИСТОРИЯ», «ПРОДОЛЖИТЬ ПРОСМОТР», «МЕДИА И КИНОТЕАТРЫ» и «ВСЕ ПРИЛОЖЕНИЯ». В рекомендациях LAMPA нажимайте ◀ на первом постере для мгновенной смены жанра (В тренде, Фантастика, Боевики, Комедии, Триллеры, Сериалы и др.), OK — открыть сразу в LAMPA, долгое OK — выбрать другой плеер.",
-            "🎬 Голосовой поиск кино и постеры" to
-                "Нажмите иконку ✨ ИИ вверху (или микрофон на пульте) и скажите, например: «Найди Дюна» или «Посоветуй комедию». Появится витрина HD-постеров — выберите фильм и кино-агрегатор (LAMPA, NUM, CloudStream, Netflix, SmartTube).",
-            "▶ История и Продолжить просмотр" to
-                "Все открытые фильмы и сериалы попадают на полку «ИСТОРИЯ» с бейджем источника, а незавершённые — в «ПРОДОЛЖИТЬ ПРОСМОТР». Нажатие OK сразу продолжает в том же приложении; для сериалов после завершения серии автоматически готовится следующая (удерживайте OK на постере для ручного переключения серии).",
-            "📺 Встроенное IPTV (автосписки ТВ)" to
-                "Откройте иконку ТВ вверху, плитку «SmartTV IPTV» или скажите «Включи ТВ» / «Включи канал 1+1». Каналы подтягиваются и обновляются автоматически. В эфире: OK или ◀ — список каналов, ▲ / ▼ (CH+ / CH-) — переключить канал, ▶ — добавить в ★ Избранные, BACK — закрыть гид / выйти.",
-            "🎞️ Автофреймрейт (AFR) во всех плеерах" to
-                "Откройте Настройки → «Автофреймрейт (AFR)» (или скажите голосом «Настройки АФР») и нажмите «⚡ Настроить AFR везде». Встроенный IPTV-плеер автоматически подстраивает герцовку и возвращает частоту при выходе, а Vimu, SmartTube, Nova, Kodi и VLC получают все необходимые права для нативного AFR.",
-            "🖼️ Обои, погода и режим сна" to
-                "Кнопка 🖼️ вверху (или CH+ / CH- на главном экране) мгновенно меняет HD-обои, долгое нажатие OK на ней открывает выбор тем. Кнопка 🌙 включает ночные часы; время автосна (от 10 мин) и отключения экрана задаётся в «Режим сна и часы».",
-            "📱 Настройка с телефона по QR-коду" to
-                "Откройте «Настройка с телефона (QR)» и наведите камеру смартфона: на веб-странице удобно ввести API-ключи ИИ, вставить свой M3U-плейлист для IPTV и управлять приставкой как пультом."
+            Triple(
+                "home",
+                "Главный экран и полки",
+                "Нажимайте ▼ с полки «Избранное», чтобы открыть «Рекомендации Lampa», «История», «Продолжить просмотр», «Медиа» и «Все приложения». В рекомендациях Lampa нажмите OK на первой плитке жанра, чтобы переключить подборку; OK на фильме открывает Lampa, долгое OK — выбор кинотеатра."
+            ),
+            Triple(
+                "mic",
+                "Голосовой ИИ-агент и постеры",
+                "Нажмите микрофон на пульте (или иконку «ИИ-агент» вверху) и скажите, например: «Найди Дюна» или «Посоветуй комедию». Появится витрина HD-постеров — выберите фильм и кинотеатр."
+            ),
+            Triple(
+                "update",
+                "История и продолжение просмотра",
+                "Все открытые фильмы и сериалы сохраняются на полке «История», а незавершённые — в «Продолжить просмотр». Удерживайте OK на постере, чтобы вручную переключить серию или выбрать другое приложение."
+            ),
+            Triple(
+                "cinema",
+                "Встроенное IPTV (автосписки ТВ)",
+                "Откройте иконку «ТВ» вверху или скажите «Включи ТВ». В эфире: ◀ / ▶ — сменить жанр, ▲ / ▼ (CH+ / CH-) — переключить канал, OK — список каналов, MENU — настройки и избранное, BACK — выйти."
+            ),
+            Triple(
+                "afr",
+                "Автофреймрейт (AFR) во всех плеерах",
+                "Откройте Настройки → Расширенные → «Автофреймрейт (AFR)» и нажмите «Настроить AFR везде». Встроенный IPTV-плеер сам подстраивает герцовку, а Vimu, SmartTube, Nova, Kodi и VLC получают права на нативный AFR."
+            ),
+            Triple(
+                "wallpaper",
+                "Обои, погода и режим сна",
+                "Иконка «Обои» вверху (или CH+ / CH- на главном экране) меняет HD-обои, долгое OK открывает коллекции. Нажатие OK на погоде открывает почасовой прогноз; иконка луны запускает ночные часы."
+            ),
+            Triple(
+                "phone",
+                "Настройка с телефона по QR-коду",
+                "Откройте Расширенные → «Подключить телефон» и наведите камеру смартфона: удобно ввести ключи ИИ, вставить свой M3U-плейлист и управлять приставкой как пультом."
+            )
         )
     }
 
-    GlassPanelContainer(
-        title = "📖 Инструкция по эксплуатации New Smart",
-        subtitle = "Листайте разделы стрелками ▲ / ▼ на пульте · BACK — возврат в настройки",
-        maxWidthDp = 760
+    ModernSideDrawer(
+        title = "Справка New Smart",
+        subtitle = "Листайте разделы ▲ / ▼ · BACK — возврат",
+        widthDp = 540
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 320.dp),
+                .weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             itemsIndexed(
                 items = sections,
                 key = { idx, _ -> "guide_$idx" }
-            ) { index, (heading, body) ->
-                val cardShape = RoundedCornerShape(12.dp)
+            ) { index, (iconKey, heading, body) ->
+                val cardShape = RoundedCornerShape(16.dp)
+                var isFocused by remember { mutableStateOf(false) }
                 Surface(
                     onClick = {},
                     shape = ClickableSurfaceDefaults.shape(cardShape),
                     colors = ClickableSurfaceDefaults.colors(
-                        containerColor = Color(0x26FFFFFF),
-                        focusedContainerColor = Color(0x4D1E3A8A),
+                        containerColor = GlassColors.IdleRowFill,
+                        focusedContainerColor = GlassColors.FocusPillContainer,
+                        pressedContainerColor = GlassColors.FocusPillContainer,
                         contentColor = Color.White,
-                        focusedContentColor = Color.White
+                        focusedContentColor = GlassColors.FocusPillContent
                     ),
                     border = ClickableSurfaceDefaults.border(
-                        border = Border(BorderStroke(1.dp, Color(0x2AFFFFFF)), shape = cardShape),
-                        focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = cardShape)
+                        border = Border.None,
+                        focusedBorder = Border.None
                     ),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { isFocused = it.isFocused }
                         .then(if (index == 0) Modifier.focusRequester(firstSectionFocus) else Modifier)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text(
-                            text = heading,
-                            color = Color(0xFF7DD3FC),
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = body,
-                            color = Color(0xFFF1F5F9),
-                            fontSize = 13.5.sp,
-                            lineHeight = 18.sp
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isFocused) Color(0x140D1117) else Color(0x14FFFFFF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MenuVectorIcon(
+                                iconKey = iconKey,
+                                tint = if (isFocused) GlassColors.FocusPillContent else Color(0xFFE2E8F0),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = heading,
+                                color = if (isFocused) GlassColors.FocusPillContent else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = body,
+                                color = if (isFocused) GlassColors.FocusPillSubtitle else Color(0xFFCBD5E1),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            GlassActionButton(text = "◄ В НАСТРОЙКИ", onClick = onBackToSettings)
+            GlassActionButton(text = "В настройки", onClick = onBackToSettings)
             Spacer(modifier = Modifier.weight(1f))
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", highlighted = true, onClick = onDismiss)
         }
     }
 }
@@ -1254,18 +1567,18 @@ private fun SleepSettingsOverlay(
     val idleOptions = listOf(10, 15, 20, 30, 45, 60, 0)
     val clockDurationOptions = listOf(1, 3, 5, 10, 15, 30, 0)
 
-    GlassPanelContainer(
-        title = "Режим сна и ночные часы",
-        subtitle = "Настройте паузу до перехода в сон и длительность показа часов перед выключением экрана",
-        maxWidthDp = 660
+    ModernSideDrawer(
+        title = "Режим сна",
+        subtitle = "Пауза до перехода в сон и показ ночных часов",
+        widthDp = 440
     ) {
         Text(
-            text = "Переход в режим сна (не менее 10 мин):",
-            color = GlassColors.TextSecondary,
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.SemiBold
+            text = "Автопереход в сон",
+            color = GlassColors.TextDim,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1282,15 +1595,15 @@ private fun SleepSettingsOverlay(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         Text(
-            text = "Показ часов перед выключением экрана:",
-            color = GlassColors.TextSecondary,
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.SemiBold
+            text = "Показ часов перед выключением",
+            color = GlassColors.TextDim,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1306,7 +1619,7 @@ private fun SleepSettingsOverlay(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.weight(1f))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1314,11 +1627,11 @@ private fun SleepSettingsOverlay(
             verticalAlignment = Alignment.CenterVertically
         ) {
             GlassActionButton(
-                text = "🌙 ПРОВЕРИТЬ ЧАСЫ СЕЙЧАС",
+                text = "Проверить часы",
                 highlighted = true,
                 onClick = onPreviewSleepNow
             )
-            GlassActionButton(text = "ГОТОВО", onClick = onDismiss)
+            GlassActionButton(text = "Готово", onClick = onDismiss)
         }
     }
 }
@@ -1342,37 +1655,41 @@ private fun CityPickerOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
-    GlassPanelContainer(
+    ModernSideDrawer(
         title = "Город погоды",
         subtitle = "Сейчас выбран: $currentCity",
-        maxWidthDp = 560
+        widthDp = 440
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            GlassActionButton(
-                text = "📍 ОПРЕДЕЛИТЬ АВТО",
-                highlighted = true,
-                onClick = onAutoDetectCity,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(firstFocus)
-            )
-            GlassActionButton(
-                text = if (isVoiceListening) "🎙️ СЛУШАЮ ГОРОД..." else "🎙️ НАЗВАТЬ ГОЛОСОМ",
-                onClick = onVoicePickCity,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        GlassListOption(
+            text = if (isVoiceListening) "Слушаю... Назовите город" else "Назвать голосом",
+            subtitle = "Нажмите OK или кнопку микрофона",
+            iconKey = "mic",
+            onClick = onVoicePickCity,
+            modifier = Modifier.focusRequester(firstFocus)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        GlassListOption(
+            text = "Определить автоматически",
+            subtitle = "По текущему подключению",
+            iconKey = "location",
+            onClick = onAutoDetectCity
+        )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Быстрый выбор",
+            color = GlassColors.TextDim,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             itemsIndexed(items = presets, key = { _, c -> c }) { _, city ->
                 GlassListOption(
@@ -1383,7 +1700,7 @@ private fun CityPickerOverlay(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1393,19 +1710,19 @@ private fun CityPickerOverlay(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x3D0F172A))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlassColors.IdleRowFill)
                     .border(
-                        width = if (isInputFocused) 2.dp else 1.dp,
-                        color = if (isInputFocused) GlassColors.BorderFocused else GlassColors.BorderSubtle,
-                        shape = RoundedCornerShape(10.dp)
+                        width = if (isInputFocused) 1.5.dp else 1.dp,
+                        color = if (isInputFocused) GlassColors.FocusPillContainer else GlassColors.BorderSubtle,
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 if (customCity.isEmpty()) {
                     Text(
-                        text = "Другой город (например: Kyiv)",
-                        color = GlassColors.TextSecondary,
+                        text = "Другой город...",
+                        color = GlassColors.TextDim,
                         fontSize = 14.sp
                     )
                 }
@@ -1413,8 +1730,8 @@ private fun CityPickerOverlay(
                     value = customCity,
                     onValueChange = { customCity = it },
                     singleLine = true,
-                    cursorBrush = SolidColor(GlassColors.AccentCyan),
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = { if (customCity.isNotBlank()) onSelectCity(customCity) }
@@ -1425,10 +1742,17 @@ private fun CityPickerOverlay(
                 )
             }
             GlassActionButton(
-                text = "СОХРАНИТЬ",
+                text = "Ок",
+                highlighted = true,
                 onClick = { if (customCity.isNotBlank()) onSelectCity(customCity) }
             )
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -1442,13 +1766,14 @@ private fun WallpaperModeOverlay(
     onDismiss: () -> Unit
 ) {
     val modes = listOf(
-        "glass" to "Атмосфера и Стекло (HD · Unsplash / Pexels)",
-        "bing" to "Фото дня Bing (живая лента HD · 16 фото)",
-        "landscapes" to "Природа и пейзажи (HD · Unsplash / Pexels)",
-        "space" to "Космос и неон (HD · Unsplash / Pexels)",
-        "weather" to "Погода и сезон (автоподбор по погоде)",
-        "dark" to "Тёмный фон (без фото)",
-        "custom" to "Свой URL (из настроек / QR)"
+        Triple("minimal4k", "Коллекция 4K (GitHub)", "Живая лента · пейзажи и арт"),
+        Triple("bing", "Фото дня Bing (4K UHD)", "3840×2160 · 16 фото дня"),
+        Triple("glass", "Атмосфера и Стекло", "4K · Unsplash / Pexels"),
+        Triple("landscapes", "Природа и пейзажи", "4K · Unsplash / Pexels"),
+        Triple("space", "Космос и неон", "4K · Unsplash / Pexels"),
+        Triple("weather", "Погода и сезон", "Автоподбор по погоде"),
+        Triple("dark", "Тёмный фон", "Минимализм без фото"),
+        Triple("custom", "Свой URL", "Настраивается через QR")
     )
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -1456,21 +1781,22 @@ private fun WallpaperModeOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
-    GlassPanelContainer(
-        title = "Обои HD — выбор коллекции",
-        maxWidthDp = 620
+    ModernSideDrawer(
+        title = "Обои 4K",
+        subtitle = "Переключение и выбор коллекции",
+        widthDp = 435
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             GlassActionButton(
-                text = "◀ ПРЕДЫДУЩАЯ",
+                text = "Предыдущие",
                 onClick = onPrevWallpaper,
                 modifier = Modifier.weight(1f)
             )
             GlassActionButton(
-                text = "СЛЕДУЮЩАЯ ▶",
+                text = "Следующие",
                 highlighted = true,
                 onClick = onNextWallpaper,
                 modifier = Modifier
@@ -1479,30 +1805,31 @@ private fun WallpaperModeOverlay(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 265.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(items = modes, key = { it.first }) { (key, label) ->
-                val prefix = if (key == currentMode) "✓ " else ""
+            items(items = modes, key = { it.first }) { (key, title, sub) ->
                 GlassListOption(
-                    text = "$prefix$label",
+                    text = title,
+                    subtitle = sub,
+                    iconKey = "wallpaper",
                     isSelected = key == currentMode,
-                    onClick = { onSelectMode(key, label) }
+                    onClick = { onSelectMode(key, title) }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            GlassActionButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
     }
 }
@@ -1519,22 +1846,28 @@ private fun QrKeysOverlay(
         runCatching { closeFocus.requestFocus() }
     }
 
-    GlassPanelContainer(title = "📱 Настройка с телефона", maxWidthDp = 480) {
+    GlassPanelContainer(
+        title = "Настройка с телефона",
+        subtitle = "Отсканируйте камерой или откройте адрес в браузере",
+        headerIconKey = "phone",
+        maxWidthDp = 480
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Отсканируй телефоном или открой в браузере:\n$serverUrl\n\nТам можно задать город погоды, ключи ИИ и ссылки на обои.",
-                color = GlassColors.TextSecondary,
-                fontSize = 14.5.sp,
+                text = "$serverUrl\n\nНа веб-странице удобно задать город погоды, ключи ИИ, свой M3U-плейлист и управлять ТВ как пультом.",
+                color = GlassColors.TextMuted,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
                 textAlign = TextAlign.Center
             )
             if (qrBitmap != null) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color.White)
                         .padding(10.dp)
                 ) {
@@ -1547,7 +1880,8 @@ private fun QrKeysOverlay(
             }
             Spacer(modifier = Modifier.height(16.dp))
             GlassActionButton(
-                text = "ГОТОВО",
+                text = "Готово",
+                highlighted = true,
                 onClick = onDismiss,
                 modifier = Modifier.focusRequester(closeFocus)
             )
@@ -1696,4 +2030,137 @@ private fun formatSleepDate(): String {
     val ruLocale = Locale.forLanguageTag("ru-RU")
     val raw = SimpleDateFormat("EEEE, d MMMM", ruLocale).format(Date())
     return raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase(ruLocale) else it.toString() }
+}
+
+@Composable
+private fun FeatureModulesOverlay(
+    overview: com.example.smarttvtuner.FeatureModulesOverview,
+    onToggleModule: (com.example.smarttvtuner.FeatureModuleId) -> Unit,
+    onToggleAutoPurge: () -> Unit,
+    onPurgeUnusedNow: () -> Unit,
+    onInstallOrRemovePack: (com.example.smarttvtuner.RemoteFeaturePack) -> Unit,
+    onBack: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(60)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    ModernSideDrawer(
+        title = "Модули и память",
+        subtitle = "${overview.summaryBadge()} · автоудаление > 14 дн",
+        widthDp = 470
+    ) {
+        if (!overview.statusMessage.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GlassColors.SelectedRowFill)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = overview.statusMessage,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            item(key = "fm_autopurge") {
+                GlassListOption(
+                    text = "Автоудаление неиспользуемого",
+                    subtitle = "Очищать кэш и модули без запусков 14 дней",
+                    iconKey = "memory",
+                    trailingText = if (overview.autoPurgeEnabled) "Вкл" else "Выкл",
+                    isSelected = overview.autoPurgeEnabled,
+                    onClick = onToggleAutoPurge,
+                    modifier = Modifier.focusRequester(firstFocus)
+                )
+            }
+            item(key = "fm_purge_now") {
+                GlassListOption(
+                    text = "Очистить неиспользуемые кэши",
+                    subtitle = "Занято сейчас: ${com.example.smarttvtuner.FeatureModuleManager.formatBytesShort(overview.totalCacheBytes)}",
+                    iconKey = "update",
+                    trailingText = "Очистить",
+                    onClick = onPurgeUnusedNow
+                )
+            }
+            item(key = "fm_header_builtin") {
+                Text(
+                    text = "Встроенные модули (ленивая загрузка)",
+                    color = GlassColors.TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp)
+                )
+            }
+            itemsIndexed(
+                items = overview.modules,
+                key = { _, m -> "fm_mod_${m.id.key}" }
+            ) { _, mod ->
+                val sizeTag = if (mod.cacheBytes > 0L) {
+                    " · ${com.example.smarttvtuner.FeatureModuleManager.formatBytesShort(mod.cacheBytes)}"
+                } else ""
+                GlassListOption(
+                    text = mod.id.title,
+                    subtitle = "${mod.id.subtitle}$sizeTag",
+                    iconKey = mod.id.iconKey,
+                    trailingText = if (mod.enabled) "Вкл" else "Выкл",
+                    isSelected = mod.enabled,
+                    onClick = { onToggleModule(mod.id) }
+                )
+            }
+            item(key = "fm_header_packs") {
+                Text(
+                    text = if (overview.isLoadingPacks) {
+                        "Догружаемые расширения (GitHub — загрузка...)"
+                    } else {
+                        "Догружаемые расширения (GitHub)"
+                    },
+                    color = GlassColors.TextDim,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 4.dp)
+                )
+            }
+            itemsIndexed(
+                items = overview.packs,
+                key = { _, p -> "fm_pack_${p.id}" }
+            ) { _, pack ->
+                val isBusy = overview.busyPackId == pack.id
+                val trailing = when {
+                    isBusy -> "..."
+                    pack.isInstalled -> "Удалить"
+                    else -> "+ ${pack.sizeKb} КБ"
+                }
+                GlassListOption(
+                    text = pack.title,
+                    subtitle = pack.description,
+                    iconKey = if (pack.isInstalled) "check" else "download",
+                    trailingText = trailing,
+                    isSelected = pack.isInstalled,
+                    onClick = { onInstallOrRemovePack(pack) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        GlassActionButton(
+            text = "Назад",
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }

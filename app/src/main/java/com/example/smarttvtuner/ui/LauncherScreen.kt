@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -53,6 +54,7 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.example.smarttvtuner.DailyWeatherEntry
 import com.example.smarttvtuner.HourlyWeatherEntry
 import com.example.smarttvtuner.TileSizeMode
 import com.example.smarttvtuner.model.ActiveOverlay
@@ -68,6 +70,7 @@ import com.example.smarttvtuner.model.WatchHistoryItem
 import com.example.smarttvtuner.ui.components.GlassOverlayHost
 import com.example.smarttvtuner.ui.components.IptvPlayerOverlay
 import com.example.smarttvtuner.ui.components.LauncherTopBar
+import com.example.smarttvtuner.ui.components.MenuVectorIcon
 import com.example.smarttvtuner.ui.components.ShelvesDrawer
 import com.example.smarttvtuner.ui.components.SleepModeOverlay
 import com.example.smarttvtuner.ui.components.WeatherVectorIcon
@@ -101,6 +104,7 @@ fun LauncherScreen(
     onOpenWeatherCity: () -> Unit,
     onOpenIptv: () -> Unit,
     onSelectIptvCategory: (String) -> Unit,
+    onStepIptvCategory: (Int, Boolean) -> Unit = { _, _ -> },
     onRefreshIptvCategory: () -> Unit,
     onSelectIptvChannel: (IptvChannel) -> Unit,
     onStepIptvChannel: (Int) -> Unit,
@@ -178,8 +182,18 @@ fun LauncherScreen(
     onOpenWelcomeWizard: () -> Unit,
     onFinishWelcomeWizard: () -> Unit,
     onQuickInstallLampa: () -> Unit,
+    onQuickInstallTorrServe: () -> Unit = {},
     onQuickInstallSmartTube: () -> Unit,
+    onBootstrapCoreStackAll: () -> Unit = {},
     onAutoDetectCity: () -> Unit,
+    onAutoDetectCityNoMic: () -> Unit = {},
+    onCycleUiThemeStyle: () -> Unit = {},
+    onRunManualSelfTest: () -> Unit = {},
+    onOpenFeatureModules: () -> Unit = {},
+    onToggleFeatureModule: (com.example.smarttvtuner.FeatureModuleId) -> Unit = {},
+    onToggleAutoPurgeUnused: () -> Unit = {},
+    onPurgeUnusedModulesNow: () -> Unit = {},
+    onInstallOrRemoveFeaturePack: (com.example.smarttvtuner.RemoteFeaturePack) -> Unit = {},
     onVoicePickCity: () -> Unit
 ) {
     val context = LocalContext.current
@@ -324,20 +338,22 @@ fun LauncherScreen(
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
-                    HourlyWeatherDropdownStrip(
+                    WeatherForecastDropdownPanel(
                         city = state.weatherCity,
+                        currentTemp = state.weatherTemp,
                         hourly = state.weatherHourly,
+                        daily = state.weatherDaily,
                         isLoading = state.isHourlyWeatherLoading,
                         errorMessage = state.hourlyWeatherError,
                         firstFocusRequester = hourlyWeatherFocusRequester,
-                        upFocusRequester = topBarFocusRequester,
                         downFocusRequester = favoritesFocusRequester,
                         onOpenCityPicker = onOpenWeatherCity,
                         onRefresh = onRefreshHourlyWeather,
                         onClose = {
                             onCloseHourlyWeather()
                             runCatching { topBarFocusRequester.requestFocus() }
-                        }
+                        },
+                        onHintChange = { remoteHintText = it }
                     )
                 }
 
@@ -504,8 +520,18 @@ fun LauncherScreen(
             onOpenWelcomeWizard = onOpenWelcomeWizard,
             onFinishWelcomeWizard = onFinishWelcomeWizard,
             onQuickInstallLampa = onQuickInstallLampa,
+            onQuickInstallTorrServe = onQuickInstallTorrServe,
             onQuickInstallSmartTube = onQuickInstallSmartTube,
+            onBootstrapCoreStackAll = onBootstrapCoreStackAll,
             onAutoDetectCity = onAutoDetectCity,
+            onAutoDetectCityNoMic = onAutoDetectCityNoMic,
+            onCycleUiThemeStyle = onCycleUiThemeStyle,
+            onRunManualSelfTest = onRunManualSelfTest,
+            onOpenFeatureModules = onOpenFeatureModules,
+            onToggleFeatureModule = onToggleFeatureModule,
+            onToggleAutoPurgeUnused = onToggleAutoPurgeUnused,
+            onPurgeUnusedModulesNow = onPurgeUnusedModulesNow,
+            onInstallOrRemoveFeaturePack = onInstallOrRemoveFeaturePack,
             onVoicePickCity = onVoicePickCity
         )
 
@@ -524,6 +550,7 @@ fun LauncherScreen(
                 afrAllowNonSeamless = state.afrState.allowNonSeamless,
                 onToggleAfr = onToggleAfrEnabled,
                 onSelectCategory = onSelectIptvCategory,
+                onStepCategory = onStepIptvCategory,
                 onRefreshCurrentCategory = onRefreshIptvCategory,
                 onSelectChannel = onSelectIptvChannel,
                 onStepChannel = onStepIptvChannel,
@@ -551,147 +578,417 @@ fun LauncherScreen(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun HourlyWeatherDropdownStrip(
+private fun WeatherForecastDropdownPanel(
     city: String,
+    currentTemp: String,
     hourly: List<HourlyWeatherEntry>,
+    daily: List<DailyWeatherEntry>,
     isLoading: Boolean,
     errorMessage: String?,
     firstFocusRequester: FocusRequester,
-    upFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester,
     onOpenCityPicker: () -> Unit,
     onRefresh: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onHintChange: (String) -> Unit
 ) {
-    val containerShape = RoundedCornerShape(16.dp)
-    val tileShape = RoundedCornerShape(13.dp)
+    val containerShape = RoundedCornerShape(22.dp)
+    val tileShape = RoundedCornerShape(16.dp)
+    val detailShape = RoundedCornerShape(16.dp)
+    var expandedDayIndex by remember { mutableStateOf<Int?>(null) }
+
+    val closeOnUpModifier = Modifier.onPreviewKeyEvent { keyEvent ->
+        if (
+            keyEvent.type == KeyEventType.KeyDown &&
+            keyEvent.nativeKeyEvent.keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP
+        ) {
+            onClose()
+            true
+        } else {
+            false
+        }
+    }
+
+    val daysToShow = remember(daily) { daily.take(3) }
+    val nextSixHours = remember(hourly) { hourly.take(6) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .clip(containerShape)
-            .background(Color(0xB80F172A))
-            .border(1.dp, GlassColors.BorderSubtle, containerShape)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .background(GlassColors.OverlayBrush)
+            .border(1.dp, GlassColors.TopSpecularBrush, containerShape)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .focusProperties {
-                up = upFocusRequester
                 down = downFocusRequester
-            }
+            },
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (hourly.isEmpty()) {
+        if (daysToShow.isEmpty()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = errorMessage ?: if (isLoading) "Загрузка прогноза для $city..." else "Нет почасовых данных",
-                    color = GlassColors.TextSecondary,
+                    text = errorMessage ?: if (isLoading) "Загрузка прогноза на 3 дня для $city..." else "Нет данных прогноза для $city",
+                    color = GlassColors.TextMuted,
                     fontSize = 14.sp,
                     modifier = Modifier.weight(1f)
                 )
                 DropdownWeatherChipTile(
                     title = "Обновить",
                     subtitle = "Повторить",
-                    modifier = Modifier.focusRequester(firstFocusRequester),
+                    iconKey = "update",
+                    modifier = Modifier
+                        .focusRequester(firstFocusRequester)
+                        .then(closeOnUpModifier)
+                        .focusProperties { down = downFocusRequester },
                     onClick = onRefresh
                 )
                 DropdownWeatherChipTile(
-                    title = "📍 Город",
+                    title = "Город",
                     subtitle = city,
+                    iconKey = "location",
+                    modifier = closeOnUpModifier.focusProperties { down = downFocusRequester },
                     onClick = onOpenCityPicker
-                )
-                DropdownWeatherChipTile(
-                    title = "✕ Скрыть",
-                    subtitle = "Назад",
-                    onClick = onClose
                 )
             }
         } else {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+            // Верхняя строка: 3 дня (Сегодня / Завтра / Послезавтра) + Город / Обновить
+            Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                itemsIndexed(
-                    items = hourly,
-                    key = { idx, item -> if (item.epochSec > 0L) item.epochSec else "${item.timeLabel}_$idx" },
-                    contentType = { _, _ -> "hourly_weather_tile" }
-                ) { idx, item ->
+                daysToShow.forEachIndexed { idx, day ->
+                    val isExpanded = expandedDayIndex == idx
+                    var cardFocused by remember { mutableStateOf(false) }
                     Surface(
-                        onClick = {},
+                        onClick = {
+                            expandedDayIndex = if (expandedDayIndex == idx) null else idx
+                        },
                         modifier = Modifier
-                            .width(82.dp)
-                            .focusProperties {
-                                up = upFocusRequester
-                                down = downFocusRequester
+                            .weight(1f)
+                            .then(if (idx == 0) Modifier.focusRequester(firstFocusRequester) else Modifier)
+                            .onFocusChanged {
+                                cardFocused = it.isFocused
+                                if (it.isFocused) {
+                                    if (expandedDayIndex != null) {
+                                        expandedDayIndex = idx
+                                    }
+                                    val detailHint = if (expandedDayIndex != null) {
+                                        "◀ ▶ — сменить день  ·  OK — свернуть  ·  ▲ / Назад / Домой — закрыть"
+                                    } else if (day.isToday) {
+                                        "OK — прогноз на 6 часов  ·  ▲ / Назад / Домой — закрыть"
+                                    } else {
+                                        "OK — детали (давление, ветер, осадки)  ·  ▲ / Назад / Домой — закрыть"
+                                    }
+                                    onHintChange(detailHint)
+                                }
                             }
-                            .then(if (idx == 0) Modifier.focusRequester(firstFocusRequester) else Modifier),
+                            .then(closeOnUpModifier)
+                            .focusProperties { down = downFocusRequester },
                         shape = ClickableSurfaceDefaults.shape(tileShape),
                         colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Color(0x521E293B),
-                            focusedContainerColor = GlassColors.ChipFocused,
-                            pressedContainerColor = GlassColors.ChipFocused,
+                            containerColor = if (isExpanded) GlassColors.SelectedRowFill else GlassColors.IdleRowFill,
+                            focusedContainerColor = GlassColors.FocusPillContainer,
+                            pressedContainerColor = GlassColors.FocusPillContainer,
                             contentColor = Color.White,
-                            focusedContentColor = Color.White
+                            focusedContentColor = GlassColors.FocusPillContent
                         ),
                         border = ClickableSurfaceDefaults.border(
-                            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = tileShape),
-                            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = tileShape)
+                            border = if (isExpanded) {
+                                Border(BorderStroke(1.2.dp, GlassColors.AccentCyan.copy(alpha = 0.65f)), shape = tileShape)
+                            } else {
+                                Border.None
+                            },
+                            focusedBorder = Border.None
                         ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f)
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 8.dp)
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
                         ) {
-                            Text(
-                                text = item.timeLabel,
-                                color = GlassColors.TextSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.height(5.dp))
                             WeatherVectorIcon(
-                                conditionTag = item.conditionTag,
+                                conditionTag = day.conditionTag,
                                 modifier = Modifier.size(28.dp)
                             )
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = item.temp,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            val pop = item.precipitationProb
-                            if (pop != null && pop >= 20) {
-                                Spacer(modifier = Modifier.height(2.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "💧$pop%",
-                                    color = Color(0xFF7DD3FC),
+                                    text = day.dayLabel,
+                                    color = if (cardFocused) GlassColors.FocusPillContent else Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${day.dateLabel} · ${day.conditionLabel}",
+                                    color = if (cardFocused) GlassColors.FocusPillSubtitle else GlassColors.TextMuted,
                                     fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (day.isToday && currentTemp != "--°C") currentTemp else day.tempMax,
+                                    color = if (cardFocused) GlassColors.FocusPillContent else Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (day.isToday) {
+                                        "${day.tempMin}..${day.tempMax}"
+                                    } else {
+                                        "ночь ${day.tempMin}"
+                                    },
+                                    color = if (cardFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim,
+                                    fontSize = 11.5.sp
+                                )
+                                Text(
+                                    text = if (day.isToday) {
+                                        if (isExpanded) "6 ч ▴" else "6 ч ▾"
+                                    } else {
+                                        if (isExpanded) "детали ▴" else "детали ▾"
+                                    },
+                                    color = if (cardFocused) GlassColors.FocusPillContent else GlassColors.AccentCyan,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
                     }
                 }
-                item(key = "weather_city_picker_tile", contentType = "hourly_action_tile") {
-                    DropdownWeatherChipTile(
-                        title = "📍 Город",
-                        subtitle = city,
-                        modifier = Modifier.focusProperties {
-                            up = upFocusRequester
-                            down = downFocusRequester
+
+                DropdownWeatherChipTile(
+                    title = "Город",
+                    subtitle = city,
+                    iconKey = "location",
+                    modifier = closeOnUpModifier
+                        .focusProperties { down = downFocusRequester }
+                        .onFocusChanged {
+                            if (it.isFocused) onHintChange("OK — сменить город погоды  ·  ▲ / Назад / Домой — закрыть")
                         },
-                        onClick = onOpenCityPicker
-                    )
+                    onClick = onOpenCityPicker
+                )
+                DropdownWeatherChipTile(
+                    title = if (isLoading) "Загрузка" else "Обновить",
+                    subtitle = if (isLoading) "..." else "Сейчас",
+                    iconKey = "update",
+                    modifier = closeOnUpModifier
+                        .focusProperties { down = downFocusRequester }
+                        .onFocusChanged {
+                            if (it.isFocused) onHintChange("OK — обновить прогноз погоды  ·  ▲ / Назад / Домой — закрыть")
+                        },
+                    onClick = onRefresh
+                )
+            }
+
+            // Вторая секция: раскрывается по OK на карточке дня
+            val selectedDay = expandedDayIndex?.let { daysToShow.getOrNull(it) }
+            if (selectedDay != null) {
+                if (selectedDay.isToday) {
+                    // Сегодня -> прогноз на ближайшие 6 часов (все 6 карточек видны одновременно)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(detailShape)
+                            .background(GlassColors.IdleRowFill)
+                            .border(1.dp, GlassColors.TopSpecularBrush, detailShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Сегодня · ближайшие 6 часов ($city)",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val todayQuickMetrics = buildList {
+                                selectedDay.pressureMmHg?.let { add("$it мм рт. ст.") }
+                                if (selectedDay.windSpeedMs != null) {
+                                    val dir = selectedDay.windDirectionLabel?.let { "$it " }.orEmpty()
+                                    add("ветер $dir${selectedDay.windSpeedMs}")
+                                }
+                            }.joinToString("  ·  ")
+                            if (todayQuickMetrics.isNotEmpty()) {
+                                Text(
+                                    text = todayQuickMetrics,
+                                    color = GlassColors.TextDim,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        if (nextSixHours.isEmpty()) {
+                            Text(
+                                text = "Почасовые данные загружаются...",
+                                color = GlassColors.TextMuted,
+                                fontSize = 13.sp
+                            )
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                nextSixHours.forEach { item ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(GlassColors.OverlayTop.copy(alpha = 0.55f))
+                                            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(13.dp))
+                                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = item.timeLabel,
+                                            color = GlassColors.TextDim,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        WeatherVectorIcon(
+                                            conditionTag = item.conditionTag,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = item.temp,
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        val pop = item.precipitationProb
+                                        Text(
+                                            text = if (pop != null && pop > 0) "осадки $pop%" else "сухо",
+                                            color = if (pop != null && pop >= 30) GlassColors.AccentCyan else GlassColors.TextDim,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Завтра / Послезавтра -> подробные детали дня: температура, давление, ветер, осадки
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(detailShape)
+                            .background(GlassColors.IdleRowFill)
+                            .border(1.dp, GlassColors.TopSpecularBrush, detailShape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${selectedDay.dayLabel} (${selectedDay.dateLabel}) · ${selectedDay.conditionLabel}",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "▲ / Назад / Домой — закрыть",
+                                color = GlassColors.TextDim,
+                                fontSize = 11.5.sp
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            WeatherMetricTile(
+                                title = "Температура",
+                                primary = "${selectedDay.tempMin} .. ${selectedDay.tempMax}",
+                                secondary = "ночь / день",
+                                modifier = Modifier.weight(1f)
+                            )
+                            WeatherMetricTile(
+                                title = "Давление",
+                                primary = selectedDay.pressureMmHg?.let { "$it мм рт. ст." } ?: "—",
+                                secondary = selectedDay.pressureHpa?.let { "$it гПа" } ?: "нет данных",
+                                modifier = Modifier.weight(1f)
+                            )
+                            WeatherMetricTile(
+                                title = "Ветер",
+                                primary = buildString {
+                                    selectedDay.windDirectionLabel?.let { append(it).append(" · ") }
+                                    append(selectedDay.windSpeedMs ?: "—")
+                                },
+                                secondary = "направление и сила",
+                                modifier = Modifier.weight(1f)
+                            )
+                            WeatherMetricTile(
+                                title = "Осадки",
+                                primary = selectedDay.precipitationProb?.let { "$it%" } ?: "0%",
+                                secondary = selectedDay.precipitationMm ?: "0 мм",
+                                accentValue = (selectedDay.precipitationProb ?: 0) >= 40,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WeatherMetricTile(
+    title: String,
+    primary: String,
+    secondary: String,
+    accentValue: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(GlassColors.OverlayTop.copy(alpha = 0.55f))
+            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(13.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            color = GlassColors.TextDim,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = primary,
+            color = if (accentValue) GlassColors.AccentCyan else Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = secondary,
+            color = GlassColors.TextMuted,
+            fontSize = 11.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -700,46 +997,57 @@ private fun HourlyWeatherDropdownStrip(
 private fun DropdownWeatherChipTile(
     title: String,
     subtitle: String,
+    iconKey: String = "location",
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val tileShape = RoundedCornerShape(13.dp)
+    val tileShape = RoundedCornerShape(16.dp)
+    var tileFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
-        modifier = modifier.width(106.dp),
+        modifier = modifier
+            .width(78.dp)
+            .onFocusChanged { tileFocused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(tileShape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x521E293B),
-            focusedContainerColor = GlassColors.ChipFocused,
-            pressedContainerColor = GlassColors.ChipFocused,
+            containerColor = GlassColors.IdleRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
+            pressedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = tileShape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = tileShape)
+            border = Border.None,
+            focusedBorder = Border.None
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f)
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 14.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp)
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold
+            MenuVectorIcon(
+                iconKey = iconKey,
+                tint = if (tileFocused) GlassColors.FocusPillContent else Color(0xFFE2E8F0),
+                modifier = Modifier.size(17.dp)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = subtitle,
-                color = GlassColors.TextSecondary,
-                fontSize = 11.5.sp,
+                text = title,
+                color = if (tileFocused) GlassColors.FocusPillContent else Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
+            )
+            Text(
+                text = subtitle,
+                color = if (tileFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

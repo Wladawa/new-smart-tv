@@ -46,8 +46,12 @@ class MainActivity : ComponentActivity() {
     private var directSpeechRecognizer: SpeechRecognizer? = null
     private var speechStartJob: Job? = null
     private var speechWatchdogJob: Job? = null
+    private var bleDeadMicWatchdogJob: Job? = null
     private var lastSpeechStopElapsedMs: Long = 0L
     private var speechRetryCount: Int = 0
+    private var zeroAudioRetryCount: Int = 0
+    private var sessionGotSpeechActivity: Boolean = false
+    private var sessionRmsCallbackCount: Int = 0
     private var isSpeechSessionRunning: Boolean = false
 
     private val packageChangeReceiver = PackageChangeReceiver(
@@ -61,9 +65,14 @@ class MainActivity : ComponentActivity() {
 
     private val screenWakeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                viewModel.onSystemScreenWake()
-                WifiStartupDiagnosticsProbe.onScreenWake(this@MainActivity)
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    viewModel.onSystemScreenWake()
+                    WifiStartupDiagnosticsProbe.onScreenWake(this@MainActivity)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    viewModel.onSystemScreenOff()
+                }
             }
         }
     }
@@ -107,6 +116,7 @@ class MainActivity : ComponentActivity() {
     private val voiceInputLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        VoiceButtonService.setIntentSpeechActive(false)
         VoiceButtonService.setDirectSpeechActive(false)
         if (result.resultCode == Activity.RESULT_OK) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -115,12 +125,21 @@ class MainActivity : ComponentActivity() {
                 when (viewModel.uiState.value.activeOverlay) {
                     is ActiveOverlay.ReportIssue -> viewModel.onBugReportVoiceResult(spoken)
                     is ActiveOverlay.CityPicker -> viewModel.onCityVoiceResult(spoken)
+                    is ActiveOverlay.WelcomeWizard -> viewModel.onOnboardingWeatherVoiceResult(spoken)
                     else -> viewModel.handleUserAiQuery(spoken)
                 }
                 return@registerForActivityResult
             }
         }
-        viewModel.updateSpeechUi("🎙 Голосовой ввод завершён. Нажмите «ГОЛОС» ещё раз.", listening = false)
+        if (viewModel.uiState.value.activeOverlay is ActiveOverlay.WelcomeWizard) {
+            viewModel.onOnboardingWeatherVoiceFailed(
+                errorCode = result.resultCode,
+                reason = "Голосовой ввод отменён или пуст",
+                audioSummary = summarizeAudioInputs()
+            )
+        } else {
+            viewModel.updateSpeechUi("🎙 Голосовой ввод завершён. Нажмите «ГОЛОС» ещё раз.", listening = false)
+        }
     }
 
     private fun launchIntentSpeechFallback(recognizerIntent: Intent): Boolean {
@@ -128,12 +147,13 @@ class MainActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите запрос для New Smart")
         }
         return runCatching {
-            VoiceButtonService.allowKatnissSpeechTemporarily(30_000L)
+            VoiceButtonService.setIntentSpeechActive(true)
             VoiceButtonService.setDirectSpeechActive(true)
             viewModel.updateSpeechUi("🎙 Говорите в пульт...", listening = true)
             voiceInputLauncher.launch(intentWithPrompt)
             true
         }.onFailure { err ->
+            VoiceButtonService.setIntentSpeechActive(false)
             VoiceButtonService.setDirectSpeechActive(false)
             Log.w("NewSmartVoice", "ACTION_RECOGNIZE_SPEECH fallback failed", err)
         }.getOrDefault(false)
@@ -149,7 +169,10 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(
             this,
             screenWakeReceiver,
-            IntentFilter(Intent.ACTION_SCREEN_ON),
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
@@ -198,6 +221,7 @@ class MainActivity : ComponentActivity() {
                     onOpenWeatherCity = viewModel::openCityPicker,
                     onOpenIptv = { viewModel.openIptvPlayer() },
                     onSelectIptvCategory = { catId -> viewModel.selectIptvCategory(catId, forceRefresh = false) },
+                    onStepIptvCategory = viewModel::stepIptvCategory,
                     onRefreshIptvCategory = viewModel::refreshCurrentIptvCategory,
                     onSelectIptvChannel = viewModel::selectIptvChannel,
                     onStepIptvChannel = viewModel::stepIptvChannel,
@@ -291,8 +315,18 @@ class MainActivity : ComponentActivity() {
                     onOpenWelcomeWizard = viewModel::openWelcomeWizard,
                     onFinishWelcomeWizard = viewModel::finishWelcomeWizard,
                     onQuickInstallLampa = viewModel::quickInstallLampa,
+                    onQuickInstallTorrServe = viewModel::quickInstallTorrServe,
                     onQuickInstallSmartTube = viewModel::quickInstallSmartTube,
+                    onBootstrapCoreStackAll = viewModel::bootstrapCoreStackAll,
                     onAutoDetectCity = viewModel::autoDetectWeatherCityNow,
+                    onAutoDetectCityNoMic = viewModel::autoDetectWeatherCityInWizard,
+                    onCycleUiThemeStyle = viewModel::cycleUiThemeStyle,
+                    onRunManualSelfTest = viewModel::runManualSelfTest,
+                    onOpenFeatureModules = viewModel::openFeatureModules,
+                    onToggleFeatureModule = viewModel::toggleFeatureModule,
+                    onToggleAutoPurgeUnused = viewModel::toggleAutoPurgeUnused,
+                    onPurgeUnusedModulesNow = viewModel::purgeUnusedModulesNow,
+                    onInstallOrRemoveFeaturePack = viewModel::installOrRemoveFeaturePack,
                     onVoicePickCity = {
                         viewModel.startCityVoicePick()
                         handleForegroundVoiceKey()
@@ -332,11 +366,29 @@ class MainActivity : ComponentActivity() {
         lastVoiceKeyTriggerElapsedMs = now
         viewModel.onUserInteraction()
         val overlay = viewModel.uiState.value.activeOverlay
-        if (overlay is ActiveOverlay.AiAssistant || overlay is ActiveOverlay.ReportIssue) {
+        if (overlay is ActiveOverlay.AiAssistant ||
+            overlay is ActiveOverlay.ReportIssue ||
+            overlay is ActiveOverlay.CityPicker ||
+            overlay is ActiveOverlay.WelcomeWizard
+        ) {
             startSystemVoiceRecognition()
         } else {
             viewModel.openAiAssistant(autoStartVoice = true)
         }
+    }
+
+    private fun summarizeAudioInputs(): String {
+        val hasPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val recAvail = runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+        val inputs = runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am != null) {
+                am.getDevices(AudioManager.GET_DEVICES_INPUTS).joinToString(",") { it.type.toString() }
+            } else {
+                "legacy"
+            }
+        }.getOrDefault("err")
+        return "perm=$hasPerm,rec=$recAvail,inputs=$inputs"
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -389,6 +441,7 @@ class MainActivity : ComponentActivity() {
         is ActiveOverlay.MediaItemMenu -> "MediaItemMenu"
         is ActiveOverlay.Settings -> "Settings"
         is ActiveOverlay.AdvancedSettings -> "AdvancedSettings"
+        is ActiveOverlay.FeatureModules -> "FeatureModules"
         is ActiveOverlay.WelcomeWizard -> "WelcomeWizard"
         is ActiveOverlay.WhatsNew -> "WhatsNew"
         is ActiveOverlay.DefaultLauncherSetup -> "DefaultLauncherSetup"
@@ -455,20 +508,24 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    private fun stopDirectSpeech(updateTimestamp: Boolean = true) {
+    private fun stopDirectSpeech(updateTimestamp: Boolean = true, alreadyEnded: Boolean = false) {
         speechWatchdogJob?.cancel()
         speechWatchdogJob = null
+        bleDeadMicWatchdogJob?.cancel()
+        bleDeadMicWatchdogJob = null
         val active = directSpeechRecognizer
         directSpeechRecognizer = null
         if (active != null) {
-            runCatching { active.cancel() }
-            runCatching { active.stopListening() }
+            if (!alreadyEnded) {
+                runCatching { active.cancel() }
+            }
             runCatching { active.destroy() }
             if (updateTimestamp) {
                 lastSpeechStopElapsedMs = SystemClock.elapsedRealtime()
             }
         }
         isSpeechSessionRunning = false
+        VoiceButtonService.setIntentSpeechActive(false)
         VoiceButtonService.setDirectSpeechActive(false)
     }
 
@@ -492,9 +549,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startSystemVoiceRecognition(retryAttempt: Int = 0) {
+    private fun startSystemVoiceRecognition(retryAttempt: Int = 0, isZeroAudioRecovery: Boolean = false) {
         speechStartJob?.cancel()
-        if (retryAttempt == 0) speechRetryCount = 0
+        if (retryAttempt == 0 && !isZeroAudioRecovery) {
+            speechRetryCount = 0
+            zeroAudioRetryCount = 0
+        }
+        sessionGotSpeechActivity = false
+        sessionRmsCallbackCount = 0
 
         val wasTtsSpeaking = viewModel.aiManager.isSpeakingNow()
         viewModel.aiManager.stopSpeaking()
@@ -509,9 +571,10 @@ class MainActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
 
-        // Изолированный квирк для Xiaomi TV HyperOS (MiTV-MZTU0, Android 13/14):
-        // системный ACTION_RECOGNIZE_SPEECH напрямую активирует BLE-микрофон пульта без сбоев фонового SpeechRecognizer.
-        if (quirks.preferIntentSpeechOnHyperOsTv) {
+        // Изолированный квирк для устройств с BLE-пультом ATV v1.0 (Xiaomi TV Stick 4K / HyperOS TV):
+        // системный ACTION_RECOGNIZE_SPEECH (VoiceInputActivity) корректно активирует AtvRemote.AudioBridgeX
+        // и возвращает распознанный текст напрямую в New Smart, не открывая Google Assistant.
+        if (quirks.preferIntentSpeechOnHyperOsTv || quirks.preferIntentSpeechForBleRemote) {
             stopDirectSpeech(updateTimestamp = true)
             if (launchIntentSpeechFallback(baseRecognizerIntent)) {
                 return
@@ -536,10 +599,10 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         val sinceLastStop = if (lastSpeechStopElapsedMs > 0L) now - lastSpeechStopElapsedMs else Long.MAX_VALUE
         val settleDelayMs = when {
-            retryAttempt > 0 -> 480L + retryAttempt * 240L
+            retryAttempt > 0 -> 460L + retryAttempt * 240L
             hadActiveRecognizer -> katnissDelayMs
-            wasTtsSpeaking -> 280L
-            sinceLastStop < katnissDelayMs -> (katnissDelayMs - sinceLastStop).coerceAtLeast(60L)
+            wasTtsSpeaking -> 360L
+            sinceLastStop < katnissDelayMs -> (katnissDelayMs - sinceLastStop).coerceAtLeast(80L)
             else -> 60L
         }
 
@@ -571,35 +634,71 @@ class MainActivity : ComponentActivity() {
                                 VoiceButtonService.setDirectSpeechActive(true)
                                 armSpeechWatchdog(15_000L)
                                 viewModel.updateSpeechUi("🎙 Микрофон активен — говорите!", listening = true)
+                                // Изолированный квирк для Xiaomi TV Stick 4K (AtvRemote.BleRemoteDevice):
+                                // если BLE-микрофон пульта не открылся (ошибка F04 / 0 байт, 0 вызовов onRmsChanged за 1.7с),
+                                // один раз тихо переоткрываем SpeechRecognizer, чтобы AudioBridgeX активировал поток.
+                                if (quirks.retryZeroAudioBleMicOnce && zeroAudioRetryCount < 1) {
+                                    bleDeadMicWatchdogJob?.cancel()
+                                    bleDeadMicWatchdogJob = lifecycleScope.launch {
+                                        delay(1_700L)
+                                        if (isSpeechSessionRunning && !sessionGotSpeechActivity && sessionRmsCallbackCount == 0 && zeroAudioRetryCount < 1) {
+                                            Log.w("NewSmartVoice", "BLE remote mic delivered 0 RMS frames in 1.7s — recycling SpeechRecognizer once")
+                                            zeroAudioRetryCount += 1
+                                            stopDirectSpeech(updateTimestamp = true)
+                                            startSystemVoiceRecognition(retryAttempt = 1, isZeroAudioRecovery = true)
+                                        }
+                                    }
+                                }
                             }
 
                             override fun onBeginningOfSpeech() {
+                                sessionGotSpeechActivity = true
+                                bleDeadMicWatchdogJob?.cancel()
                                 VoiceButtonService.setDirectSpeechActive(true)
                                 armSpeechWatchdog(18_000L)
                             }
 
-                            override fun onRmsChanged(rmsdB: Float) {}
+                            override fun onRmsChanged(rmsdB: Float) {
+                                sessionRmsCallbackCount += 1
+                                if (sessionRmsCallbackCount >= 3) {
+                                    bleDeadMicWatchdogJob?.cancel()
+                                }
+                            }
                             override fun onBufferReceived(buffer: ByteArray?) {}
 
                             override fun onEndOfSpeech() {
+                                bleDeadMicWatchdogJob?.cancel()
                                 armSpeechWatchdog(8_000L)
                                 viewModel.updateSpeechUi("⏳ Распознаю речь...", listening = false)
                             }
 
                             override fun onError(error: Int) {
-                                Log.w("NewSmartVoice", "SpeechRecognizer onError=$error retry=$speechRetryCount")
+                                Log.w("NewSmartVoice", "SpeechRecognizer onError=$error retry=$speechRetryCount rms=$sessionRmsCallbackCount")
                                 // ВСЕГДА освобождаем SpeechRecognizer, чтобы следующий запрос работал с первого раза!
-                                stopDirectSpeech()
+                                stopDirectSpeech(alreadyEnded = true)
+                                val isZeroAudioBleFailure = quirks.retryZeroAudioBleMicOnce &&
+                                    (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                                    !sessionGotSpeechActivity &&
+                                    sessionRmsCallbackCount <= 2 &&
+                                    zeroAudioRetryCount < 1
+                                if (isZeroAudioBleFailure) {
+                                    zeroAudioRetryCount += 1
+                                    Log.w("NewSmartVoice", "Recovering 0-byte BLE mic error=$error (attempt $zeroAudioRetryCount)")
+                                    startSystemVoiceRecognition(retryAttempt = 1, isZeroAudioRecovery = true)
+                                    return
+                                }
                                 val isRetryableBusy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
                                     error == SpeechRecognizer.ERROR_AUDIO ||
                                     error == SpeechRecognizer.ERROR_CLIENT ||
                                     error == 11 /* ERROR_SERVER_DISCONNECTED (API 31+) */
-                                if (isRetryableBusy && speechRetryCount < 2) {
+                                if (isRetryableBusy && speechRetryCount < 3) {
                                     speechRetryCount += 1
                                     startSystemVoiceRecognition(retryAttempt = speechRetryCount)
                                     return
                                 }
-                                if (isRetryableBusy || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                // НИКОГДА не открываем системный ACTION_RECOGNIZE_SPEECH (Google Assistant) на повторном
+                                // запросе при временной занятости микрофона — используем его только при отсутствии разрешения.
+                                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                     if (launchIntentSpeechFallback(recognizerIntent)) {
                                         return
                                     }
@@ -623,26 +722,50 @@ class MainActivity : ComponentActivity() {
                                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
                                     else -> "Ошибка микрофона ($error)"
                                 }
-                                viewModel.updateSpeechUi("⚠️ $reason. Нажмите «ГОЛОС» ещё раз.", listening = false)
+                                SelfTestEngine.recordVoiceAttemptResult(
+                                    success = false,
+                                    errorCode = error,
+                                    rmsCallbacks = sessionRmsCallbackCount,
+                                    gotSpeechActivity = sessionGotSpeechActivity
+                                )
+                                if (viewModel.uiState.value.activeOverlay is ActiveOverlay.WelcomeWizard) {
+                                    viewModel.onOnboardingWeatherVoiceFailed(
+                                        errorCode = error,
+                                        reason = reason,
+                                        audioSummary = summarizeAudioInputs()
+                                    )
+                                } else {
+                                    viewModel.updateSpeechUi("⚠️ $reason. Нажмите «ГОЛОС» ещё раз.", listening = false)
+                                }
                             }
 
                             override fun onResults(results: Bundle?) {
                                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                     ?.firstOrNull()?.trim()
                                 // ВСЕГДА закрываем и уничтожаем SpeechRecognizer сразу после получения фразы!
-                                stopDirectSpeech()
+                                stopDirectSpeech(alreadyEnded = true)
                                 if (!spoken.isNullOrEmpty()) {
+                                    SelfTestEngine.recordVoiceAttemptResult(success = true)
                                     when (viewModel.uiState.value.activeOverlay) {
                                         is ActiveOverlay.ReportIssue -> viewModel.onBugReportVoiceResult(spoken)
                                         is ActiveOverlay.CityPicker -> viewModel.onCityVoiceResult(spoken)
+                                        is ActiveOverlay.WelcomeWizard -> viewModel.onOnboardingWeatherVoiceResult(spoken)
                                         else -> viewModel.handleUserAiQuery(spoken)
                                     }
+                                } else if (viewModel.uiState.value.activeOverlay is ActiveOverlay.WelcomeWizard) {
+                                    viewModel.onOnboardingWeatherVoiceFailed(
+                                        errorCode = SpeechRecognizer.ERROR_NO_MATCH,
+                                        reason = "Не удалось распознать город",
+                                        audioSummary = summarizeAudioInputs()
+                                    )
                                 } else {
                                     viewModel.updateSpeechUi("⚠️ Не удалось распознать речь.", listening = false)
                                 }
                             }
 
                             override fun onPartialResults(partialResults: Bundle?) {
+                                sessionGotSpeechActivity = true
+                                bleDeadMicWatchdogJob?.cancel()
                                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                     ?.firstOrNull()?.trim()
                                 if (!partial.isNullOrEmpty()) {

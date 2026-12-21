@@ -279,6 +279,7 @@ sealed interface ActiveOverlay {
 
     data object Settings : ActiveOverlay
     data object AdvancedSettings : ActiveOverlay
+    data object FeatureModules : ActiveOverlay
     data object WelcomeWizard : ActiveOverlay
     data object WhatsNew : ActiveOverlay
     data object DefaultLauncherSetup : ActiveOverlay
@@ -316,6 +317,7 @@ data class LauncherUiState(
     val weatherCity: String = "Kyiv",
     val weatherConditionTag: String = "clear",
     val weatherHourly: List<com.example.smarttvtuner.HourlyWeatherEntry> = emptyList(),
+    val weatherDaily: List<com.example.smarttvtuner.DailyWeatherEntry> = emptyList(),
     val isHourlyWeatherExpanded: Boolean = false,
     val isHourlyWeatherLoading: Boolean = false,
     val hourlyWeatherError: String? = null,
@@ -331,7 +333,7 @@ data class LauncherUiState(
     val voiceGender: String = "female",
     val activeOverlay: ActiveOverlay = ActiveOverlay.None,
     val aiStatus: String = "",
-    val aiHistory: String = "Нажми «ГОЛОС» или введи команду («Найди Дюну», «Посоветуй комедию», «Погода в Киеве»).",
+    val aiHistory: String = "Нажми «ГОЛОС» или введи команду («Найди Дюну», «Включи спорт», «Сделай громче», «Очисти память», «Не грузится Lampa»).",
     val aiSuggestions: List<String> = emptyList(),
     val aiMovieResults: List<MovieSearchResult> = emptyList(),
     val aggregatorCatalog: List<AggregatorInstallItem> = emptyList(),
@@ -349,9 +351,19 @@ data class LauncherUiState(
     val defaultLauncherState: DefaultLauncherState = DefaultLauncherState(),
     val whatsNewRelease: com.example.smarttvtuner.WhatsNewRelease? = null,
     val isLampaInstalled: Boolean = false,
+    val isTorrServeInstalled: Boolean = false,
     val isSmartTubeInstalled: Boolean = false,
+    val coreStackStatus: com.example.smarttvtuner.CoreStackStatus = com.example.smarttvtuner.CoreStackStatus(),
+    val isBootstrappingCoreStack: Boolean = false,
+    val coreStackProgressText: String? = null,
     val isCityVoiceListening: Boolean = false,
-    val appVersionName: String = "1.9.1",
+    val onboardingVoiceStatus: String? = null,
+    val onboardingVoicePassed: Boolean = false,
+    val onboardingVoiceFailed: Boolean = false,
+    val uiThemeStyle: com.example.smarttvtuner.ui.theme.UiThemeStyle = com.example.smarttvtuner.ui.theme.UiThemeStyle.WARM_CINEMA,
+    val featureModulesOverview: com.example.smarttvtuner.FeatureModulesOverview = com.example.smarttvtuner.FeatureModulesOverview(),
+    val selfTestSummary: String = "",
+    val appVersionName: String = "2.0.0",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

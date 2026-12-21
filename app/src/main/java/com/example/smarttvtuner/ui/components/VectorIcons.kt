@@ -738,3 +738,385 @@ fun generateQrImageBitmap(content: String, sizePx: Int = 420): ImageBitmap? {
         null
     }
 }
+
+/**
+ * Единые минималистичные контурные векторные иконки для современных шторок и Hero-окон (без тяжёлых битмапов).
+ */
+@Composable
+fun MenuVectorIcon(
+    iconKey: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val s = minOf(size.width, size.height)
+        if (s <= 0f) return@Canvas
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val sw = maxOf(1.6f, s * 0.088f)
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (iconKey) {
+            "cinema" -> {
+                val r = Rect(cx - s * 0.36f, cy - s * 0.28f, cx + s * 0.36f, cy + s * 0.30f)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = r.topLeft,
+                    size = r.size,
+                    cornerRadius = CornerRadius(s * 0.10f, s * 0.10f),
+                    style = stroke
+                )
+                val play = Path().apply {
+                    moveTo(cx - s * 0.10f, cy - s * 0.12f)
+                    lineTo(cx + s * 0.16f, cy + s * 0.01f)
+                    lineTo(cx - s * 0.10f, cy + s * 0.14f)
+                    close()
+                }
+                drawPath(play, color = tint, style = stroke)
+            }
+
+            "desktop" -> {
+                val box = s * 0.26f
+                val gap = s * 0.09f
+                val cr = CornerRadius(s * 0.06f, s * 0.06f)
+                listOf(
+                    Offset(cx - gap / 2f - box, cy - gap / 2f - box),
+                    Offset(cx + gap / 2f, cy - gap / 2f - box),
+                    Offset(cx - gap / 2f - box, cy + gap / 2f),
+                    Offset(cx + gap / 2f, cy + gap / 2f)
+                ).forEach { tl ->
+                    drawRoundRect(tint, tl, Size(box, box), cr, style = stroke)
+                }
+            }
+
+            "wallpaper" -> {
+                val w = s * 0.72f
+                val h = s * 0.58f
+                val l = cx - w / 2f
+                val t = cy - h / 2f
+                drawRoundRect(tint, Offset(l, t), Size(w, h), CornerRadius(s * 0.10f, s * 0.10f), style = stroke)
+                drawCircle(tint, radius = s * 0.06f, center = Offset(l + w * 0.70f, t + h * 0.30f), style = stroke)
+                val mtn = Path().apply {
+                    moveTo(l + w * 0.14f, t + h * 0.80f)
+                    lineTo(l + w * 0.38f, t + h * 0.44f)
+                    lineTo(l + w * 0.58f, t + h * 0.68f)
+                    lineTo(l + w * 0.74f, t + h * 0.52f)
+                    lineTo(l + w * 0.88f, t + h * 0.80f)
+                }
+                drawPath(mtn, tint, style = stroke)
+            }
+
+            "wifi" -> {
+                val baseY = cy + s * 0.24f
+                drawCircle(tint, radius = s * 0.065f, center = Offset(cx, baseY))
+                listOf(0.24f, 0.42f, 0.60f).forEach { frac ->
+                    val r = s * frac
+                    drawArc(
+                        color = tint,
+                        startAngle = 225f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        topLeft = Offset(cx - r, baseY - r),
+                        size = Size(r * 2f, r * 2f),
+                        style = stroke
+                    )
+                }
+            }
+
+            "bluetooth" -> {
+                val p = Path().apply {
+                    moveTo(cx - s * 0.18f, cy - s * 0.16f)
+                    lineTo(cx + s * 0.18f, cy + s * 0.16f)
+                    lineTo(cx, cy + s * 0.34f)
+                    lineTo(cx, cy - s * 0.34f)
+                    lineTo(cx + s * 0.18f, cy - s * 0.16f)
+                    lineTo(cx - s * 0.18f, cy + s * 0.16f)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+            "sleep" -> {
+                val outer = Path().apply {
+                    addOval(Rect(cx - s * 0.30f, cy - s * 0.30f, cx + s * 0.30f, cy + s * 0.30f))
+                }
+                val cut = Path().apply {
+                    addOval(Rect(cx - s * 0.12f, cy - s * 0.38f, cx + s * 0.46f, cy + s * 0.20f))
+                }
+                drawPath(Path.combine(PathOperation.Difference, outer, cut), tint, style = stroke)
+            }
+
+            "update" -> {
+                val r = s * 0.29f
+                drawArc(
+                    color = tint,
+                    startAngle = -55f,
+                    sweepAngle = 285f,
+                    useCenter = false,
+                    topLeft = Offset(cx - r, cy - r),
+                    size = Size(r * 2f, r * 2f),
+                    style = stroke
+                )
+                val arrow = Path().apply {
+                    moveTo(cx + r * 0.56f, cy - r * 0.96f)
+                    lineTo(cx + r * 0.62f, cy - r * 0.44f)
+                    lineTo(cx + r * 0.12f, cy - r * 0.44f)
+                }
+                drawPath(arrow, tint, style = stroke)
+            }
+
+            "sparkles" -> {
+                val p = Path().apply {
+                    val ro = s * 0.34f
+                    val ri = s * 0.10f
+                    moveTo(cx, cy - ro)
+                    quadraticTo(cx + ri, cy - ri, cx + ro, cy)
+                    quadraticTo(cx + ri, cy + ri, cx, cy + ro)
+                    quadraticTo(cx - ri, cy + ri, cx - ro, cy)
+                    quadraticTo(cx - ri, cy - ri, cx, cy - ro)
+                    close()
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+            "sliders" -> {
+                val ys = listOf(cy - s * 0.22f, cy, cy + s * 0.22f)
+                val knobs = listOf(cx - s * 0.12f, cx + s * 0.14f, cx - s * 0.04f)
+                ys.forEachIndexed { idx, y ->
+                    val kx = knobs[idx]
+                    val kr = s * 0.075f
+                    drawLine(tint, Offset(cx - s * 0.34f, y), Offset(kx - kr, y), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(kx + kr, y), Offset(cx + s * 0.34f, y), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawCircle(tint, radius = kr, center = Offset(kx, y), style = stroke)
+                }
+            }
+
+            "home" -> {
+                val roof = Path().apply {
+                    moveTo(cx - s * 0.34f, cy - s * 0.02f)
+                    lineTo(cx, cy - s * 0.32f)
+                    lineTo(cx + s * 0.34f, cy - s * 0.02f)
+                }
+                drawPath(roof, tint, style = stroke)
+                val body = Path().apply {
+                    moveTo(cx - s * 0.24f, cy - s * 0.08f)
+                    lineTo(cx - s * 0.24f, cy + s * 0.30f)
+                    lineTo(cx + s * 0.24f, cy + s * 0.30f)
+                    lineTo(cx + s * 0.24f, cy - s * 0.08f)
+                }
+                drawPath(body, tint, style = stroke)
+            }
+
+            "mic" -> {
+                val mw = s * 0.26f
+                val mh = s * 0.42f
+                drawRoundRect(
+                    tint,
+                    Offset(cx - mw / 2f, cy - s * 0.32f),
+                    Size(mw, mh),
+                    CornerRadius(mw / 2f, mw / 2f),
+                    style = stroke
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(cx - s * 0.25f, cy - s * 0.16f),
+                    size = Size(s * 0.50f, s * 0.42f),
+                    style = stroke
+                )
+                drawLine(tint, Offset(cx, cy + s * 0.26f), Offset(cx, cy + s * 0.36f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(tint, Offset(cx - s * 0.14f, cy + s * 0.36f), Offset(cx + s * 0.14f, cy + s * 0.36f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
+            "location" -> {
+                val pin = Path().apply {
+                    moveTo(cx, cy + s * 0.36f)
+                    cubicTo(cx - s * 0.30f, cy + s * 0.06f, cx - s * 0.30f, cy - s * 0.30f, cx, cy - s * 0.32f)
+                    cubicTo(cx + s * 0.30f, cy - s * 0.30f, cx + s * 0.30f, cy + s * 0.06f, cx, cy + s * 0.36f)
+                    close()
+                }
+                drawPath(pin, tint, style = stroke)
+                drawCircle(tint, radius = s * 0.09f, center = Offset(cx, cy - s * 0.08f), style = stroke)
+            }
+
+            "guide" -> {
+                drawCircle(tint, radius = s * 0.33f, center = Offset(cx, cy), style = stroke)
+                drawLine(tint, Offset(cx, cy - s * 0.04f), Offset(cx, cy + s * 0.18f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawCircle(tint, radius = sw * 0.72f, center = Offset(cx, cy - s * 0.16f))
+            }
+
+            "bug" -> {
+                val shield = Path().apply {
+                    moveTo(cx, cy - s * 0.33f)
+                    lineTo(cx + s * 0.28f, cy - s * 0.20f)
+                    lineTo(cx + s * 0.24f, cy + s * 0.10f)
+                    quadraticTo(cx + s * 0.16f, cy + s * 0.26f, cx, cy + s * 0.34f)
+                    quadraticTo(cx - s * 0.16f, cy + s * 0.26f, cx - s * 0.24f, cy + s * 0.10f)
+                    lineTo(cx - s * 0.28f, cy - s * 0.20f)
+                    close()
+                }
+                drawPath(shield, tint, style = stroke)
+                drawLine(tint, Offset(cx, cy - s * 0.10f), Offset(cx, cy + s * 0.08f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawCircle(tint, radius = sw * 0.65f, center = Offset(cx, cy + s * 0.19f))
+            }
+
+            "remote" -> {
+                drawRoundRect(
+                    tint,
+                    Offset(cx - s * 0.19f, cy - s * 0.35f),
+                    Size(s * 0.38f, s * 0.70f),
+                    CornerRadius(s * 0.12f, s * 0.12f),
+                    style = stroke
+                )
+                drawCircle(tint, radius = s * 0.075f, center = Offset(cx, cy - s * 0.12f), style = stroke)
+                drawCircle(tint, radius = s * 0.032f, center = Offset(cx - s * 0.07f, cy + s * 0.12f))
+                drawCircle(tint, radius = s * 0.032f, center = Offset(cx + s * 0.07f, cy + s * 0.12f))
+            }
+
+            "phone" -> {
+                drawRoundRect(
+                    tint,
+                    Offset(cx - s * 0.21f, cy - s * 0.34f),
+                    Size(s * 0.42f, s * 0.68f),
+                    CornerRadius(s * 0.09f, s * 0.09f),
+                    style = stroke
+                )
+                drawLine(tint, Offset(cx - s * 0.08f, cy + s * 0.24f), Offset(cx + s * 0.08f, cy + s * 0.24f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
+            "afr" -> {
+                drawRoundRect(
+                    tint,
+                    Offset(cx - s * 0.35f, cy - s * 0.24f),
+                    Size(s * 0.70f, s * 0.46f),
+                    CornerRadius(s * 0.08f, s * 0.08f),
+                    style = stroke
+                )
+                val wave = Path().apply {
+                    moveTo(cx - s * 0.22f, cy + s * 0.02f)
+                    lineTo(cx - s * 0.10f, cy - s * 0.08f)
+                    lineTo(cx + s * 0.04f, cy + s * 0.08f)
+                    lineTo(cx + s * 0.22f, cy - s * 0.08f)
+                }
+                drawPath(wave, tint, style = stroke)
+            }
+
+            "trash" -> {
+                drawLine(tint, Offset(cx - s * 0.28f, cy - s * 0.18f), Offset(cx + s * 0.28f, cy - s * 0.18f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(tint, Offset(cx - s * 0.11f, cy - s * 0.28f), Offset(cx + s * 0.11f, cy - s * 0.28f), strokeWidth = sw, cap = StrokeCap.Round)
+                val bin = Path().apply {
+                    moveTo(cx - s * 0.21f, cy - s * 0.18f)
+                    lineTo(cx - s * 0.17f, cy + s * 0.30f)
+                    lineTo(cx + s * 0.17f, cy + s * 0.30f)
+                    lineTo(cx + s * 0.21f, cy - s * 0.18f)
+                }
+                drawPath(bin, tint, style = stroke)
+            }
+
+            "voice" -> {
+                val xs = listOf(-0.26f, -0.13f, 0f, 0.13f, 0.26f)
+                val hs = listOf(0.12f, 0.26f, 0.34f, 0.22f, 0.12f)
+                xs.forEachIndexed { idx, xf ->
+                    val h = s * hs[idx]
+                    drawLine(tint, Offset(cx + s * xf, cy - h), Offset(cx + s * xf, cy + h), strokeWidth = sw, cap = StrokeCap.Round)
+                }
+            }
+
+            "star" -> {
+                val star = Path()
+                for (i in 0 until 10) {
+                    val r = if (i % 2 == 0) s * 0.34f else s * 0.15f
+                    val a = Math.toRadians((-90.0 + i * 36.0))
+                    val x = cx + (r * cos(a)).toFloat()
+                    val y = cy + (r * sin(a)).toFloat()
+                    if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+                }
+                star.close()
+                drawPath(star, tint, style = stroke)
+            }
+
+            "move" -> {
+                drawLine(tint, Offset(cx - s * 0.30f, cy), Offset(cx + s * 0.30f, cy), strokeWidth = sw, cap = StrokeCap.Round)
+                val left = Path().apply {
+                    moveTo(cx - s * 0.16f, cy - s * 0.14f)
+                    lineTo(cx - s * 0.30f, cy)
+                    lineTo(cx - s * 0.16f, cy + s * 0.14f)
+                }
+                val right = Path().apply {
+                    moveTo(cx + s * 0.16f, cy - s * 0.14f)
+                    lineTo(cx + s * 0.30f, cy)
+                    lineTo(cx + s * 0.16f, cy + s * 0.14f)
+                }
+                drawPath(left, tint, style = stroke)
+                drawPath(right, tint, style = stroke)
+            }
+
+            "hide" -> {
+                drawArc(tint, 200f, 140f, false, Offset(cx - s * 0.34f, cy - s * 0.18f), Size(s * 0.68f, s * 0.42f), style = stroke)
+                drawArc(tint, 20f, 140f, false, Offset(cx - s * 0.34f, cy - s * 0.24f), Size(s * 0.68f, s * 0.42f), style = stroke)
+                drawLine(tint, Offset(cx - s * 0.28f, cy - s * 0.26f), Offset(cx + s * 0.28f, cy + s * 0.26f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
+            "check" -> {
+                val p = Path().apply {
+                    moveTo(cx - s * 0.28f, cy + s * 0.02f)
+                    lineTo(cx - s * 0.06f, cy + s * 0.22f)
+                    lineTo(cx + s * 0.30f, cy - s * 0.18f)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+            "chevron" -> {
+                val p = Path().apply {
+                    moveTo(cx - s * 0.10f, cy - s * 0.22f)
+                    lineTo(cx + s * 0.14f, cy)
+                    lineTo(cx - s * 0.10f, cy + s * 0.22f)
+                }
+                drawPath(p, tint, style = stroke)
+            }
+
+            "close" -> {
+                drawLine(tint, Offset(cx - s * 0.22f, cy - s * 0.22f), Offset(cx + s * 0.22f, cy + s * 0.22f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(tint, Offset(cx + s * 0.22f, cy - s * 0.22f), Offset(cx - s * 0.22f, cy + s * 0.22f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
+            "memory" -> {
+                val chipSize = s * 0.44f
+                val tl = Offset(cx - chipSize / 2f, cy - chipSize / 2f)
+                drawRoundRect(tint, topLeft = tl, size = Size(chipSize, chipSize), cornerRadius = CornerRadius(s * 0.08f), style = stroke)
+                val pinOffsets = listOf(-s * 0.11f, s * 0.11f)
+                for (o in pinOffsets) {
+                    drawLine(tint, Offset(cx + o, tl.y), Offset(cx + o, tl.y - s * 0.12f), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(cx + o, tl.y + chipSize), Offset(cx + o, tl.y + chipSize + s * 0.12f), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(tl.x, cy + o), Offset(tl.x - s * 0.12f, cy + o), strokeWidth = sw, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(tl.x + chipSize, cy + o), Offset(tl.x + chipSize + s * 0.12f, cy + o), strokeWidth = sw, cap = StrokeCap.Round)
+                }
+            }
+
+            "qr" -> {
+                val q = s * 0.22f
+                val r = CornerRadius(s * 0.04f)
+                drawRoundRect(tint, topLeft = Offset(cx - s * 0.30f, cy - s * 0.30f), size = Size(q, q), cornerRadius = r, style = stroke)
+                drawRoundRect(tint, topLeft = Offset(cx + s * 0.08f, cy - s * 0.30f), size = Size(q, q), cornerRadius = r, style = stroke)
+                drawRoundRect(tint, topLeft = Offset(cx - s * 0.30f, cy + s * 0.08f), size = Size(q, q), cornerRadius = r, style = stroke)
+                drawCircle(tint, radius = s * 0.06f, center = Offset(cx + s * 0.19f, cy + s * 0.19f))
+            }
+
+            "download" -> {
+                drawLine(tint, Offset(cx, cy - s * 0.30f), Offset(cx, cy + s * 0.14f), strokeWidth = sw, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(cx - s * 0.16f, cy + s * 0.00f)
+                    lineTo(cx, cy + s * 0.16f)
+                    lineTo(cx + s * 0.16f, cy + s * 0.00f)
+                }
+                drawPath(arrow, tint, style = stroke)
+                drawLine(tint, Offset(cx - s * 0.28f, cy + s * 0.30f), Offset(cx + s * 0.28f, cy + s * 0.30f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
+            else -> {
+                drawCircle(tint, radius = s * 0.14f, center = Offset(cx, cy), style = stroke)
+            }
+        }
+    }
+}

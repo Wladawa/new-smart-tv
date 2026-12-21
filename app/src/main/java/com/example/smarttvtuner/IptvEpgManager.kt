@@ -29,7 +29,6 @@ class IptvEpgManager(private val context: Context) {
 
     companion object {
         private const val EPG_UA_URL = "https://iptv-epg.org/files/epg-ua.xml.gz"
-        private const val EPG_RU_URL = "https://iptv-epg.org/files/epg-ru.xml.gz"
         private const val EPG_TTL_MS = 6L * 60L * 60L * 1000L
         private const val MAX_EPG_DOWNLOAD_BYTES = 12L * 1024L * 1024L
     }
@@ -47,6 +46,24 @@ class IptvEpgManager(private val context: Context) {
     private val programsByChannelId = HashMap<String, MutableList<EpgProgram>>()
     private val normalizedNameToChannelId = HashMap<String, String>()
     private val loadedSources = HashSet<String>()
+
+    fun clearCaches(): Long {
+        synchronized(lock) {
+            programsByChannelId.clear()
+            normalizedNameToChannelId.clear()
+            loadedSources.clear()
+        }
+        var freed = 0L
+        runCatching {
+            epgCacheDir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    freed += file.length()
+                    file.delete()
+                }
+            }
+        }
+        return freed
+    }
 
     fun normalizeChannelName(raw: String): String {
         return raw.lowercase(Locale.getDefault())
@@ -72,14 +89,7 @@ class IptvEpgManager(private val context: Context) {
             ) {
                 add(playlistEpgUrl.trim())
             }
-            when (categoryId) {
-                "ua" -> add(EPG_UA_URL)
-                "rus" -> add(EPG_RU_URL)
-                else -> {
-                    add(EPG_UA_URL)
-                    add(EPG_RU_URL)
-                }
-            }
+            add(EPG_UA_URL)
         }.distinct()
 
         for (url in urlsToLoad) {

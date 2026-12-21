@@ -9,12 +9,14 @@ import java.util.TimeZone
 class WallpaperAndWeatherManagerTest {
 
     @Test
-    fun buildForecastUrl_includesHourlyAndCompactDays() {
+    fun buildForecastUrl_includesHourlyAnd3DayDailyMetrics() {
         val url = WallpaperAndWeatherManager.buildForecastUrl(50.45, 30.52)
         assertTrue(url.contains("current_weather=true"))
-        assertTrue(url.contains("hourly=temperature_2m,weathercode,precipitation_probability"))
+        assertTrue(url.contains("hourly=temperature_2m,weathercode,precipitation_probability,surface_pressure"))
+        assertTrue(url.contains("daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,windspeed_10m_max,winddirection_10m_dominant"))
+        assertTrue(url.contains("windspeed_unit=ms"))
         assertTrue(url.contains("timeformat=unixtime"))
-        assertTrue(url.contains("forecast_days=2"))
+        assertTrue(url.contains("forecast_days=3"))
     }
 
     @Test
@@ -126,5 +128,130 @@ class WallpaperAndWeatherManagerTest {
         assertEquals("Киев", AiAssistantManager.extractCityFromWeatherPhrase("покажи погоду в киеве"))
         assertEquals("Львов", AiAssistantManager.extractCityFromWeatherPhrase("смени город на львов"))
         assertEquals("Кривой Рог", AiAssistantManager.extractCityFromWeatherPhrase("какая погода в кривом роге"))
+    }
+
+    @Test
+    fun parseForecastJson_extracts3DaysWithPressureWindAndPrecipitation() {
+        val day0 = 1_734_220_800L // 2024-12-15 00:00:00 UTC
+        val day1 = day0 + 86_400L
+        val day2 = day0 + 2 * 86_400L
+        val hourlyTimes = listOf(day0 + 3600L, day0 + 7200L, day1 + 3600L, day1 + 7200L, day2 + 3600L)
+        val hourlyTemps = listOf(1.0, 2.0, -1.0, 0.5, 4.0)
+        val hourlyCodes = listOf(0, 1, 61, 61, 71)
+        val hourlyPops = listOf(10, 15, 70, 80, 50)
+        val hourlyPressures = listOf(1012.0, 1016.0, 1004.0, 1008.0, 1020.0)
+
+        val json = """
+            {
+              "current_weather": { "time": ${day0 + 3600L}, "temperature": 1.2, "weathercode": 1 },
+              "hourly": {
+                "time": [${hourlyTimes.joinToString(",")}],
+                "temperature_2m": [${hourlyTemps.joinToString(",")}],
+                "weathercode": [${hourlyCodes.joinToString(",")}],
+                "precipitation_probability": [${hourlyPops.joinToString(",")}],
+                "surface_pressure": [${hourlyPressures.joinToString(",")}]
+              },
+              "daily": {
+                "time": [$day0, $day1, $day2],
+                "weathercode": [1, 61, 73],
+                "temperature_2m_max": [3.4, 1.2, -0.6],
+                "temperature_2m_min": [-2.1, -3.5, -6.2],
+                "precipitation_sum": [0.0, 4.8, 2.0],
+                "precipitation_probability_max": [15, 85, 60],
+                "windspeed_10m_max": [3.0, 7.4, 5.2],
+                "winddirection_10m_dominant": [0.0, 225.0, 315.0]
+              }
+            }
+        """.trimIndent()
+
+        val info = WallpaperAndWeatherManager.parseForecastJson(
+            jsonText = json,
+            cityName = "Запорожье",
+            nowEpochSec = day0 + 3600L,
+            maxHours = 12,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+
+        assertEquals(3, info.daily.size)
+        assertEquals("Сегодня", info.daily[0].dayLabel)
+        assertEquals(true, info.daily[0].isToday)
+        assertEquals("15 дек", info.daily[0].dateLabel)
+        assertEquals("-2°C", info.daily[0].tempMin)
+        assertEquals("+3°C", info.daily[0].tempMax)
+        assertEquals("Малооблачно", info.daily[0].conditionLabel)
+        assertEquals(1014, info.daily[0].pressureHpa)
+        assertEquals(WallpaperAndWeatherManager.hpaToMmHg(1014.0), info.daily[0].pressureMmHg)
+        assertEquals("3 м/с", info.daily[0].windSpeedMs)
+        assertEquals("С", info.daily[0].windDirectionLabel)
+        assertEquals("0 мм", info.daily[0].precipitationMm)
+
+        assertEquals("Завтра", info.daily[1].dayLabel)
+        assertEquals(false, info.daily[1].isToday)
+        assertEquals("Дождь", info.daily[1].conditionLabel)
+        assertEquals("7.4 м/с", info.daily[1].windSpeedMs)
+        assertEquals("ЮЗ", info.daily[1].windDirectionLabel)
+        assertEquals(85, info.daily[1].precipitationProb)
+        assertEquals("4.8 мм", info.daily[1].precipitationMm)
+
+        assertEquals("Послезавтра", info.daily[2].dayLabel)
+        assertEquals("Снег", info.daily[2].conditionLabel)
+        assertEquals("СЗ", info.daily[2].windDirectionLabel)
+        assertEquals("2 мм", info.daily[2].precipitationMm)
+    }
+
+    @Test
+    fun serializeAndDeserializeDailyCache_roundTripsCleanly() {
+        val sample = listOf(
+            DailyWeatherEntry(
+                dateEpochSec = 1_734_220_800L,
+                dayLabel = "Сегодня",
+                dateLabel = "15 дек",
+                tempMin = "-2°C",
+                tempMax = "+3°C",
+                conditionTag = "cloudy",
+                conditionLabel = "Малооблачно",
+                pressureMmHg = 761,
+                pressureHpa = 1014,
+                windSpeedMs = "3 м/с",
+                windDirectionLabel = "С",
+                precipitationProb = 15,
+                precipitationMm = "0 мм",
+                isToday = true
+            ),
+            DailyWeatherEntry(
+                dateEpochSec = 1_734_307_200L,
+                dayLabel = "Завтра",
+                dateLabel = "16 дек",
+                tempMin = "-4°C",
+                tempMax = "+1°C",
+                conditionTag = "rain",
+                conditionLabel = "Дождь",
+                pressureMmHg = 755,
+                pressureHpa = 1006,
+                windSpeedMs = "7.4 м/с",
+                windDirectionLabel = "ЮЗ",
+                precipitationProb = 85,
+                precipitationMm = "4.8 мм",
+                isToday = false
+            )
+        )
+        val encoded = WallpaperAndWeatherManager.serializeDailyCache(sample)
+        val decoded = WallpaperAndWeatherManager.deserializeDailyCache(encoded)
+        assertEquals(sample, decoded)
+        assertTrue(WallpaperAndWeatherManager.deserializeDailyCache("broken|line").isEmpty())
+    }
+
+    @Test
+    fun windDirectionAndPressureHelpers_coverAllCompassSectors() {
+        assertEquals("С", WallpaperAndWeatherManager.formatWindDirectionRu(0.0))
+        assertEquals("С", WallpaperAndWeatherManager.formatWindDirectionRu(355.0))
+        assertEquals("СВ", WallpaperAndWeatherManager.formatWindDirectionRu(45.0))
+        assertEquals("В", WallpaperAndWeatherManager.formatWindDirectionRu(90.0))
+        assertEquals("ЮВ", WallpaperAndWeatherManager.formatWindDirectionRu(135.0))
+        assertEquals("Ю", WallpaperAndWeatherManager.formatWindDirectionRu(180.0))
+        assertEquals("ЮЗ", WallpaperAndWeatherManager.formatWindDirectionRu(225.0))
+        assertEquals("З", WallpaperAndWeatherManager.formatWindDirectionRu(270.0))
+        assertEquals("СЗ", WallpaperAndWeatherManager.formatWindDirectionRu(315.0))
+        assertEquals(760, WallpaperAndWeatherManager.hpaToMmHg(1013.25))
     }
 }

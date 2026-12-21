@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -515,24 +517,26 @@ fun EmptyMediaShelfCard(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(14.dp)
+    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f, pressedScale = 0.98f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x660F172A),
-            focusedContainerColor = Color(0xB81E3A5F),
+            containerColor = GlassColors.OverlayTop.copy(alpha = 0.72f),
+            focusedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, Color(0x45FFFFFF)), shape = shape),
-            focusedBorder = Border(BorderStroke(2.5.dp, GlassColors.BorderFocused), shape = shape)
+            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = shape),
+            focusedBorder = Border.None
         ),
         modifier = modifier
             .width(240.dp)
             .height(132.dp)
             .onFocusChanged {
+                isFocused = it.isFocused
                 if (it.isFocused) onFocused()
             }
     ) {
@@ -544,14 +548,14 @@ fun EmptyMediaShelfCard(
         ) {
             Text(
                 text = title,
-                color = Color.White,
+                color = if (isFocused) GlassColors.FocusPillContent else Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
-                color = Color(0xFFBAE6FD),
+                color = if (isFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 maxLines = 3,
@@ -579,144 +583,84 @@ fun MediaItemMenuOverlay(
         runCatching { firstButtonFocus.requestFocus() }
     }
 
-    val panelShape = RoundedCornerShape(22.dp)
-    Column(
-        modifier = Modifier
-            .widthIn(min = 380.dp, max = 540.dp)
-            .clip(panelShape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(22.dp)
+    val drawerSubtitle = buildString {
+        append("Источник: ${item.sourceAppLabel}")
+        if (item.isSeries && item.seasonNumber > 0 && item.episodeNumber > 0) {
+            append("  ·  Сезон ${item.seasonNumber}, Серия ${item.episodeNumber}")
+        }
+        if (item.episodeTitle.isNotBlank()) {
+            append(" (${item.episodeTitle})")
+        }
+    }
+
+    ModernSideDrawer(
+        title = item.title,
+        subtitle = drawerSubtitle,
+        widthDp = 460
     ) {
-        Text(
-            text = item.title,
-            color = Color.White,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = buildString {
-                append("Источник: ${item.sourceAppLabel}")
-                if (item.isSeries && item.seasonNumber > 0 && item.episodeNumber > 0) {
-                    append("  ·  Сезон ${item.seasonNumber}, Серия ${item.episodeNumber}")
-                }
-                if (item.episodeTitle.isNotBlank()) {
-                    append(" (${item.episodeTitle})")
-                }
-            },
-            color = Color(0xFF93C5FD),
-            fontSize = 14.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
         val primaryLabel = when {
             item.isSeries && item.isNextEpisodeReady ->
-                "▶ Смотреть след. серию S${item.seasonNumber} E${item.episodeNumber} в ${item.sourceAppLabel}"
+                "Смотреть след. серию S${item.seasonNumber} E${item.episodeNumber} в ${item.sourceAppLabel}"
             fromContinueWatching ->
-                "▶ Продолжить в ${item.sourceAppLabel}"
+                "Продолжить в ${item.sourceAppLabel}"
             else ->
-                "▶ Открыть в ${item.sourceAppLabel}"
+                "Открыть в ${item.sourceAppLabel}"
         }
 
-        MediaMenuOptionButton(
-            text = primaryLabel,
-            onClick = onResumeInSource,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(firstButtonFocus)
-        )
-
-        if (item.isSeries) {
-            Spacer(modifier = Modifier.height(8.dp))
-            MediaMenuOptionButton(
-                text = "⏭ Серия просмотрена → следующая серия",
-                onClick = onNextEpisode,
-                modifier = Modifier.fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            GlassListOption(
+                text = primaryLabel,
+                onClick = onResumeInSource,
+                iconKey = "cinema",
+                modifier = Modifier.focusRequester(firstButtonFocus)
             )
-            if (item.episodeNumber > 1 || item.seasonNumber > 1) {
-                Spacer(modifier = Modifier.height(8.dp))
-                MediaMenuOptionButton(
-                    text = "⏮ Предыдущая серия",
-                    onClick = onPrevEpisode,
-                    modifier = Modifier.fillMaxWidth()
+
+            if (item.isSeries) {
+                GlassListOption(
+                    text = "Серия просмотрена, перейти к следующей",
+                    onClick = onNextEpisode,
+                    iconKey = "chevron"
+                )
+                if (item.episodeNumber > 1 || item.seasonNumber > 1) {
+                    GlassListOption(
+                        text = "Предыдущая серия",
+                        onClick = onPrevEpisode,
+                        iconKey = "move"
+                    )
+                }
+            }
+
+            GlassListOption(
+                text = "Открыть в другом приложении",
+                onClick = onOpenInOtherApp,
+                iconKey = "desktop"
+            )
+
+            if (fromContinueWatching) {
+                GlassListOption(
+                    text = "Отметить полностью просмотренным",
+                    onClick = onMarkWatched,
+                    iconKey = "check"
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        MediaMenuOptionButton(
-            text = "🎬 Открыть в другом приложении",
-            onClick = onOpenInOtherApp,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (fromContinueWatching) {
-            Spacer(modifier = Modifier.height(8.dp))
-            MediaMenuOptionButton(
-                text = "✓ Отметить полностью просмотренным",
-                onClick = onMarkWatched,
-                modifier = Modifier.fillMaxWidth()
+            GlassListOption(
+                text = "Удалить из истории",
+                onClick = onRemove,
+                iconKey = "trash"
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        MediaMenuOptionButton(
-            text = "🗑 Удалить из истории",
-            onClick = onRemove,
-            isDanger = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-        MediaMenuOptionButton(
+        Spacer(modifier = Modifier.height(12.dp))
+        GlassActionButton(
             text = "Отмена",
-            onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun MediaMenuOptionButton(
-    text: String,
-    onClick: () -> Unit,
-    isDanger: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isDanger) Color(0x30EF4444) else Color(0x1EFFFFFF),
-            focusedContainerColor = if (isDanger) Color(0xB8DC2626) else Color(0x883B82F6),
-            pressedContainerColor = if (isDanger) Color(0xD8DC2626) else Color(0xAA3B82F6),
-            contentColor = Color.White,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                BorderStroke(1.dp, if (isDanger) Color(0x55F87171) else Color(0x28FFFFFF)),
-                shape = shape
-            ),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+            onClick = onDismiss
         )
     }
 }

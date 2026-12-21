@@ -102,6 +102,125 @@ object IptvPlayerHelpers {
     }
 
     /**
+     * Сдвиг индекса жанра/категории IPTV кнопками пульта ◀ / ▶ с циклическим переходом.
+     * В полноэкранном режиме можно пропускать пустую вкладку «Избранные», чтобы не упираться в пустой список.
+     */
+    fun stepCategoryIndex(
+        categoryIds: List<String>,
+        currentCategoryId: String,
+        delta: Int,
+        skipFavoritesIfEmpty: Boolean = false,
+        favoritesEmpty: Boolean = false,
+        favoritesCategoryId: String = "favorites"
+    ): Int? {
+        if (categoryIds.isEmpty()) return null
+        val size = categoryIds.size
+        val curIdx = categoryIds.indexOf(currentCategoryId).let { if (it < 0) 0 else it }
+        val step = if (delta >= 0) 1 else -1
+        for (attempt in 1..size) {
+            val candidate = ((curIdx + step * attempt) % size + size) % size
+            val id = categoryIds[candidate]
+            if (skipFavoritesIfEmpty && favoritesEmpty && id == favoritesCategoryId && size > 1) {
+                continue
+            }
+            return candidate
+        }
+        return curIdx
+    }
+
+    private val russianHostSuffixes = listOf(
+        ".ru", ".su", ".xn--p1ai", ".рф"
+    )
+
+    private val russianHostKeywords = listOf(
+        "rt.com", "russiatoday", "sputniknews", "smotrim.", "vgtrk",
+        "1tv.com", "ntv.", "matchtv.", "rutube.", "vkvideo.", "okko.",
+        "mediavitrina", "cdnvideo.", "peers.tv", "tvzavr", "wink.",
+        "kinopoisk.", "yandex.", "mail.ru", "iz.ru", "rbc.ru", "tvc.ru",
+        "5-tv.", "ren.tv", "ctc.", "tnt-online", "tv3.ru", "friday.ru",
+        "spastv", "tvzvezda", "tsargrad", "soloviev", "m24.ru", "360tv"
+    )
+
+    private val russianGroupKeywords = listOf(
+        "russia", "россия", "российск", "рф"
+    )
+
+    private val russianChannelExactTokens = listOf(
+        "первый канал", "1 канал", "первый hd", "channel one russia",
+        "россия 1", "россия-1", "россия 24", "россия-24", "россия к", "россия культура",
+        "russia 1", "russia 24", "russia today", "rtr planeta", "ртр планета",
+        "нтв", "ntv", "тнт", "тнт4", "tnt", "стс", "стс love", "ctc",
+        "рен тв", "рен-тв", "ren tv", "звезда", "телеканал звезда", "zvezda",
+        "матч тв", "матч!", "match tv", "match!", "спас", "spas",
+        "пятница!", "тв-3", "тв3", "tv-3", "твц", "тв центр", "tvc",
+        "пятый канал", "5 канал (рф)", "отр", "домашний", "карусель",
+        "соловьев", "соловьёв", "soloviev", "царьград", "tsargrad",
+        "известия", "iz.ru", "рбк", "rbc", "москва 24", "moscow 24",
+        "мир 24", "муз-тв", "муз тв", "ru.tv", "шансон тв", "суббота!",
+        "ю тв", "че!", "sputnik", "спутник", "рт ", "rt ", "rt-", "rt:",
+        "rt news", "rt documentary", "rt doc", "rt arabic", "rt español", "rt france", "rt de",
+        "360°", "360 новости", "телеканал 360", "победа тв", "дом кино", "киносемья",
+        "кинопремьера", "киносвидание", "кинохит (рф)", "мосфильм", "русский роман",
+        "русский детектив", "русский бестселлер", "русский иллюзион", "наше новое кино",
+        "телекафе", "бобёр", "бобер", "живая планета", "моя планета", "наука 2.0",
+        "история (рф)", "авто плюс", "охота и рыбалка", "усадьба", "кхл тв", "khl"
+    )
+
+    /**
+     * Фильтрует российские телеканалы из встроенных IPTV-плейлистов (по категории, tvg-id, домену потока,
+     * группе и названию канала), не затрагивая украинские и международные телеканалы.
+     */
+    fun isRussianChannel(
+        name: String,
+        streamUrl: String,
+        group: String = "",
+        tvgId: String = "",
+        categoryId: String = ""
+    ): Boolean {
+        if (categoryId.equals("rus", ignoreCase = true) || categoryId.equals("ru", ignoreCase = true)) {
+            return true
+        }
+        val lowerTvg = tvgId.trim().lowercase(Locale.US)
+        if (lowerTvg.endsWith(".ru") || lowerTvg.contains(".ru@") || lowerTvg.contains("@ru")) {
+            return true
+        }
+        val host = extractUrlHost(streamUrl)
+        if (host.isNotEmpty()) {
+            if (russianHostSuffixes.any { host.endsWith(it) }) return true
+            if (russianHostKeywords.any { host.contains(it) }) return true
+        }
+        val lowerGroup = group.trim().lowercase(Locale.getDefault())
+        if (lowerGroup.isNotEmpty() && russianGroupKeywords.any { lowerGroup.contains(it) }) {
+            return true
+        }
+        val normName = name.trim().lowercase(Locale.getDefault())
+            .replace(Regex("""\s+"""), " ")
+        if (normName.isEmpty()) return false
+        if (normName == "rt" || normName == "рт") return true
+        if (normName.contains("(ru)") || normName.contains("[ru]") || normName.endsWith(" ru")) {
+            return true
+        }
+        return russianChannelExactTokens.any { token ->
+            if (token.length <= 3) {
+                // Короткие аббревиатуры ("нтв", "тнт", "стс", "отр", "рбк", "твц", "rt ", "ntv") проверяем по границам слов
+                val cleanToken = token.trim()
+                val regex = Regex("""(^|[\s(\[\-·/])${Regex.escape(cleanToken)}($|[\s)\]\-·/+!])""")
+                regex.containsMatchIn(normName)
+            } else {
+                normName.contains(token)
+            }
+        }
+    }
+
+    private fun extractUrlHost(rawUrl: String): String {
+        val afterScheme = rawUrl.trim().substringAfter("://", "").lowercase(Locale.US)
+        if (afterScheme.isEmpty()) return ""
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val hostPort = authority.substringAfterLast('@')
+        return hostPort.substringBefore(':').trim()
+    }
+
+    /**
      * Форматирует читаемую подпись аудио/субтитров для ТВ-меню.
      */
     fun formatTrackLabel(

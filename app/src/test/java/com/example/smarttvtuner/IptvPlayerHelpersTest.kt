@@ -84,4 +84,34 @@ class IptvPlayerHelpersTest {
         assertFalse(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(false, 1))
         assertFalse(IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(true, 0))
     }
+
+    @Test
+    fun isRussianChannelBlocksRussianStreamsAndPreservesUkrainianAndWorld() {
+        // Блокируются российские каналы по домену, tvg-id, группе, категории и названию
+        assertTrue(IptvPlayerHelpers.isRussianChannel("Первый канал", "https://cdn.example.com/1tv.m3u8"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("Россия 24", "https://stream.smotrim.ru/live.m3u8"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("News HD", "https://example.net/live.m3u8", tvgId = "NTV.ru"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("RT News", "https://rt-glb.rttv.com/live/rtnews/playlist.m3u8"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("Any", "https://cdn.example.com/ch.m3u8", group = "Russia News"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("Any", "https://cdn.example.com/ch.m3u8", categoryId = "rus"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("ТНТ HD", "https://cdn.example.com/tnt.m3u8"))
+        assertTrue(IptvPlayerHelpers.isRussianChannel("Матч ТВ", "https://cdn.example.com/match.m3u8"))
+
+        // Украинские и мировые каналы НЕ затрагиваются
+        assertFalse(IptvPlayerHelpers.isRussianChannel("1+1 Україна", "https://stream.1plus1.ua/live.m3u8", group = "Ukraine", tvgId = "1plus1.ua", categoryId = "ua"))
+        assertFalse(IptvPlayerHelpers.isRussianChannel("ICTV", "https://cdn.starlight.media/ictv.m3u8", group = "General", tvgId = "ICTV.ua", categoryId = "ua"))
+        assertFalse(IptvPlayerHelpers.isRussianChannel("Euronews", "https://euronews.com/live.m3u8", group = "News", tvgId = "Euronews.fr", categoryId = "news"))
+        assertFalse(IptvPlayerHelpers.isRussianChannel("Setanta Sports", "https://setanta.com/stream.m3u8", group = "Sports", categoryId = "sports"))
+        assertFalse(IptvPlayerHelpers.isRussianChannel("Cartoon Network", "https://cdn.world.tv/cn.m3u8", group = "Kids", categoryId = "kids"))
+    }
+
+    @Test
+    fun stepCategoryIndexWrapsAndSkipsEmptyFavoritesInFullscreen() {
+        val cats = listOf("favorites", "ua", "movies", "sports")
+        assertEquals(2, IptvPlayerHelpers.stepCategoryIndex(cats, "ua", +1))
+        assertEquals(0, IptvPlayerHelpers.stepCategoryIndex(cats, "ua", -1))
+        assertEquals(3, IptvPlayerHelpers.stepCategoryIndex(cats, "ua", -1, skipFavoritesIfEmpty = true, favoritesEmpty = true))
+        assertEquals(1, IptvPlayerHelpers.stepCategoryIndex(cats, "sports", +1, skipFavoritesIfEmpty = true, favoritesEmpty = true))
+        assertEquals(0, IptvPlayerHelpers.stepCategoryIndex(cats, "sports", +1, skipFavoritesIfEmpty = true, favoritesEmpty = false))
+    }
 }

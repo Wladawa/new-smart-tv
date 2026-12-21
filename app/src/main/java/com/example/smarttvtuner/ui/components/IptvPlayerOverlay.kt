@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -67,6 +68,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -123,6 +128,7 @@ fun IptvPlayerOverlay(
     afrAllowNonSeamless: Boolean,
     onToggleAfr: () -> Unit,
     onSelectCategory: (String) -> Unit,
+    onStepCategory: (delta: Int, autoPlayFirst: Boolean) -> Unit,
     onRefreshCurrentCategory: () -> Unit,
     onSelectChannel: (IptvChannel) -> Unit,
     onStepChannel: (Int) -> Unit,
@@ -138,6 +144,9 @@ fun IptvPlayerOverlay(
     var isGuideOpen by remember { mutableStateOf(true) }
     var isQuickControlsOpen by remember { mutableStateOf(false) }
     var isSearchOpen by remember { mutableStateOf(false) }
+    var isChannelListFocused by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
+    var isLifecyclePaused by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var zapDigits by remember { mutableStateOf("") }
     var zapFeedback by remember { mutableStateOf<String?>(null) }
@@ -189,8 +198,15 @@ fun IptvPlayerOverlay(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val mediaAudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         ExoPlayer.Builder(context)
             .setLoadControl(loadControl)
+            .setAudioAttributes(mediaAudioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
                 playWhenReady = true
@@ -200,6 +216,52 @@ fun IptvPlayerOverlay(
                     C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
                 }
             }
+    }
+
+    fun silenceAndStopPlayer() {
+        runCatching {
+            exoPlayer.volume = 0f
+            exoPlayer.playWhenReady = false
+            exoPlayer.pause()
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        }
+    }
+
+    fun closePlayerSafely() {
+        if (isClosing) return
+        isClosing = true
+        isAutoReconnecting = false
+        silenceAndStopPlayer()
+        onClose()
+    }
+
+    // Гарантированная остановка звука IPTV при выключении ТВ (POWER / ACTION_SCREEN_OFF), сворачивании или переключении приложения
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY -> {
+                    isLifecyclePaused = true
+                    isAutoReconnecting = false
+                    silenceAndStopPlayer()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!isClosing && isLifecyclePaused) {
+                        isLifecyclePaused = false
+                        exoPlayer.volume = 1f
+                        retryTick++
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     // Применение AFR при изменении настроек или обнаружении FPS потока
@@ -355,19 +417,21 @@ fun IptvPlayerOverlay(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            isClosing = true
             afrManager.restoreDefaultDisplayMode(dialogWindowRef)
             exoPlayer.removeListener(listener)
-            exoPlayer.stop()
+            silenceAndStopPlayer()
             exoPlayer.release()
         }
     }
 
     // Умный автопропуск мёртвых каналов (до 3 подряд через 5 с), чтобы зритель не застревал на ошибке
-    LaunchedEffect(playbackError, isGuideOpen, currentChannel?.id) {
-        if (playbackError != null && !isGuideOpen && consecutiveAutoSkips < 3) {
+    LaunchedEffect(playbackError, isGuideOpen, currentChannel?.id, isClosing, isLifecyclePaused) {
+        if (playbackError != null && !isGuideOpen && !isClosing && !isLifecyclePaused && consecutiveAutoSkips < 3) {
             for (sec in 5 downTo 1) {
                 autoSkipSecondsLeft = sec
                 delay(1_000L)
+                if (isClosing || isLifecyclePaused) return@LaunchedEffect
             }
             autoSkipSecondsLeft = 0
             consecutiveAutoSkips += 1
@@ -378,8 +442,8 @@ fun IptvPlayerOverlay(
     }
 
     // Умное автопереподключение при кратковременном обрыве Wi-Fi
-    LaunchedEffect(isAutoReconnecting, autoReconnectAttempt) {
-        if (isAutoReconnecting && autoReconnectAttempt in 1..3) {
+    LaunchedEffect(isAutoReconnecting, autoReconnectAttempt, isClosing, isLifecyclePaused) {
+        if (isAutoReconnecting && !isClosing && !isLifecyclePaused && autoReconnectAttempt in 1..3) {
             val isLowRam = com.example.smarttvtuner.TvPlatformDetector.detect(context.applicationContext).tuning.tier == com.example.smarttvtuner.HardwareTier.LOW_RAM
             val delayMs = if (quirkProfile.recoverAudioFocusAndBackoffInIptv) {
                 IptvPlayerHelpers.computeReconnectBackoffMs(autoReconnectAttempt, isLowRam)
@@ -387,9 +451,17 @@ fun IptvPlayerOverlay(
                 IptvPlayerHelpers.reconnectDelayMs(autoReconnectAttempt)
             }
             delay(delayMs)
-            if (isAutoReconnecting) {
+            if (isAutoReconnecting && !isClosing && !isLifecyclePaused) {
                 retryTick++
             }
+        }
+    }
+
+    // Прокручиваем ленту жанров к активной категории при переключении кнопками ◀ / ▶
+    LaunchedEffect(selectedCategoryId, categories) {
+        val idx = categories.indexOfFirst { it.id == selectedCategoryId }
+        if (idx >= 0) {
+            runCatching { categoryListState.animateScrollToItem(idx) }
         }
     }
 
@@ -466,9 +538,11 @@ fun IptvPlayerOverlay(
     }
 
     // Переключение потока при смене канала или ручном/авто повторе
-    LaunchedEffect(currentChannel?.streamUrl, retryTick) {
+    LaunchedEffect(currentChannel?.streamUrl, retryTick, isClosing, isLifecyclePaused) {
+        if (isClosing || isLifecyclePaused) return@LaunchedEffect
         val channel = currentChannel ?: return@LaunchedEffect
         playbackError = null
+        exoPlayer.volume = 1f
         if (IptvPlayerHelpers.shouldResetAudioFocusOnChannelSwitch(quirkProfile.recoverAudioFocusAndBackoffInIptv, autoReconnectAttempt)) {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (am != null) {
@@ -532,19 +606,20 @@ fun IptvPlayerOverlay(
     }
 
     // Управление фокусом между полноэкранным плеером, быстрыми настройками, ошибкой и списком каналов
-    LaunchedEffect(isGuideOpen, isQuickControlsOpen, playbackError, channels.size) {
+    // Ключ isLoadingList + channels.firstOrNull()?.id гарантирует возврат фокуса на канал #01 после смены жанра,
+    // даже если у старого и нового жанра одинаковое количество каналов (например, по 180).
+    LaunchedEffect(isGuideOpen, isQuickControlsOpen, playbackError, selectedCategoryId, isLoadingList, channels.firstOrNull()?.id) {
         delay(60)
         when {
             isQuickControlsOpen -> {
                 runCatching { quickControlsFocus.requestFocus() }
             }
             isGuideOpen -> {
-                if (!isSearchOpen) {
+                if (!isSearchOpen && !isLoadingList && filteredChannels.isNotEmpty()) {
                     val activeIdx = currentChannel?.let { cur -> filteredChannels.indexOfFirst { it.second.id == cur.id } } ?: -1
-                    if (activeIdx >= 0) {
-                        channelListState.scrollToItem(activeIdx)
-                        delay(40)
-                    }
+                    val targetIdx = if (activeIdx >= 0) activeIdx else 0
+                    channelListState.scrollToItem(targetIdx)
+                    delay(40)
                     runCatching { firstChannelFocus.requestFocus() }
                 }
             }
@@ -564,7 +639,7 @@ fun IptvPlayerOverlay(
             if (isGuideOpen && currentChannel != null) {
                 isGuideOpen = false
             } else {
-                onClose()
+                closePlayerSafely()
             }
         },
         properties = DialogProperties(
@@ -598,7 +673,8 @@ fun IptvPlayerOverlay(
                         code == AndroidKeyEvent.KEYCODE_SEARCH
                     if (isVoiceKey) {
                         if (keyEvent.type == KeyEventType.KeyDown && keyEvent.nativeKeyEvent.repeatCount == 0) {
-                            exoPlayer.playWhenReady = false
+                            isClosing = true
+                            silenceAndStopPlayer()
                             onVoiceKeyPressed()
                         }
                         return@onPreviewKeyEvent true
@@ -666,20 +742,29 @@ fun IptvPlayerOverlay(
                             false
                         }
                     } else if (isGuideOpen) {
-                        if (code == AndroidKeyEvent.KEYCODE_BACK) {
-                            if (isSearchOpen) {
-                                isSearchOpen = false
-                                searchQuery = ""
-                                true
-                            } else if (currentChannel != null) {
-                                isGuideOpen = false
-                                true
-                            } else {
-                                onClose()
+                        when {
+                            code == AndroidKeyEvent.KEYCODE_BACK -> {
+                                if (isSearchOpen) {
+                                    isSearchOpen = false
+                                    searchQuery = ""
+                                    true
+                                } else if (currentChannel != null) {
+                                    isGuideOpen = false
+                                    true
+                                } else {
+                                    closePlayerSafely()
+                                    true
+                                }
+                            }
+                            !isSearchOpen && isChannelListFocused && code == AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                onStepCategory(-1, false)
                                 true
                             }
-                        } else {
-                            false
+                            !isSearchOpen && isChannelListFocused && code == AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                onStepCategory(+1, false)
+                                true
+                            }
+                            else -> false
                         }
                     } else {
                         val digit = IptvPlayerHelpers.keyCodeToDigit(code)
@@ -692,7 +777,7 @@ fun IptvPlayerOverlay(
                                 if (zapDigits.isNotEmpty()) {
                                     zapDigits = ""
                                 } else {
-                                    onClose()
+                                    closePlayerSafely()
                                 }
                                 true
                             }
@@ -719,7 +804,15 @@ fun IptvPlayerOverlay(
                                 }
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                                isGuideOpen = true
+                                onStepCategory(-1, true)
+                                showOsdBanner = true
+                                osdTriggerTick++
+                                true
+                            }
+                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                onStepCategory(+1, true)
+                                showOsdBanner = true
+                                osdTriggerTick++
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_MENU,
@@ -744,16 +837,6 @@ fun IptvPlayerOverlay(
                             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
                                 if (playbackError == null) {
                                     onStepChannel(+1)
-                                    showOsdBanner = true
-                                    osdTriggerTick++
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                if (playbackError == null && currentChannel != null) {
-                                    onToggleFavorite(currentChannel)
                                     showOsdBanner = true
                                     osdTriggerTick++
                                     true
@@ -822,8 +905,8 @@ fun IptvPlayerOverlay(
                     .align(Alignment.TopEnd)
                     .padding(top = 28.dp, end = 36.dp)
                     .clip(zapShape)
-                    .background(Color(0xDC0B1426))
-                    .border(1.5.dp, GlassColors.BorderFocused, zapShape)
+                    .background(GlassColors.DrawerBrush)
+                    .border(1.dp, GlassColors.TopSpecularBrush, zapShape)
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Column(horizontalAlignment = Alignment.End) {
@@ -836,7 +919,7 @@ fun IptvPlayerOverlay(
                     if (previewName.isNotBlank()) {
                         Text(
                             text = previewName,
-                            color = Color(0xFF7DD3FC),
+                            color = GlassColors.BorderFocused,
                             fontSize = 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -848,14 +931,14 @@ fun IptvPlayerOverlay(
 
         // 2. Индикатор буферизации / автопереподключения по центру
         if ((isBuffering || isAutoReconnecting) && playbackError == null && !isGuideOpen && !isQuickControlsOpen) {
-            val pillShape = RoundedCornerShape(16.dp)
+            val pillShape = RoundedCornerShape(999.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(pillShape)
-                    .background(Color(0xCC0A1120))
-                    .border(1.dp, GlassColors.BorderSubtle, pillShape)
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .background(GlassColors.OverlayBrush)
+                    .border(1.dp, GlassColors.TopSpecularBrush, pillShape)
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
             ) {
                 Text(
                     text = if (isAutoReconnecting) {
@@ -901,7 +984,7 @@ fun IptvPlayerOverlay(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "⏭ Автопереключение на следующий канал через $autoSkipSecondsLeft с...",
-                        color = Color(0xFF7DD3FC),
+                        color = GlassColors.BorderFocused,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -953,14 +1036,14 @@ fun IptvPlayerOverlay(
             if (ch != null) {
                 val chIndex = channels.indexOfFirst { it.id == ch.id }
                 val isFav = ch.id in favoriteIds
-                val bannerShape = RoundedCornerShape(18.dp)
+                val bannerShape = RoundedCornerShape(20.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(bannerShape)
-                        .background(Color(0xD60A1324))
-                        .border(1.dp, GlassColors.BorderSubtle, bannerShape)
+                        .background(GlassColors.DrawerBrush)
+                        .border(1.dp, GlassColors.TopSpecularBrush, bannerShape)
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
                     // Логотип канала (с даунсэмплингом 96×96)
@@ -1112,11 +1195,23 @@ fun IptvPlayerOverlay(
                         }
                     }
 
-                    Text(
-                        text = "OK: Каналы · 0–9: Номер · MENU: Звук/Зум · →: ★",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.5.sp
-                    )
+                    val activeGenreLabel = categories.firstOrNull { it.id == selectedCategoryId }?.label.orEmpty()
+                    Column(horizontalAlignment = Alignment.End) {
+                        if (activeGenreLabel.isNotBlank()) {
+                            Text(
+                                text = "◀  $activeGenreLabel  ▶",
+                                color = GlassColors.BorderFocused,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                        Text(
+                            text = "◀▶: Жанр · ▲▼: Канал · OK: Список · MENU: Настройки",
+                            color = GlassColors.TextDim,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         }
@@ -1132,75 +1227,78 @@ fun IptvPlayerOverlay(
                 .width(452.dp)
                 .padding(start = 24.dp, top = 22.dp, bottom = 22.dp)
         ) {
-            val drawerShape = RoundedCornerShape(22.dp)
+            val drawerShape = RoundedCornerShape(24.dp)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(drawerShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xEB0B1325), Color(0xF0070D1A))
-                        )
-                    )
-                    .border(1.dp, GlassColors.BorderSubtle, drawerShape)
+                    .background(GlassColors.DrawerBrush)
+                    .border(1.dp, GlassColors.TopSpecularBrush, drawerShape)
                     .padding(16.dp)
             ) {
-                // Шапка панели каналов
+                // Шапка панели каналов (без переноса заголовка)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "📺 SmartTV IPTV",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isLoadingList) {
-                                "Обновляю списки каналов..."
-                            } else {
-                                "Каналов: ${channels.size} · автообновление"
-                            },
-                            color = Color(0xFF93C5FD),
-                            fontSize = 12.sp
-                        )
-                    }
+                    Text(
+                        text = "SmartTV IPTV",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (isLoadingList) "Обновление..." else "${channels.size} каналов · ◀▶ жанр",
+                        color = GlassColors.TextDim,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     IptvMiniIconButton(
-                        text = if (isSearchOpen) "🔍✓" else "🔍",
+                        text = if (isSearchOpen) "Поиск ✓" else "Поиск",
                         onClick = {
                             isSearchOpen = !isSearchOpen
                             if (!isSearchOpen) searchQuery = ""
                         }
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
-                        text = "⚙",
+                        text = "Эфир",
                         onClick = {
                             isGuideOpen = false
                             isQuickControlsOpen = true
                         }
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
                         text = if (afrEnabled) "AFR ✓" else "AFR",
                         onClick = onToggleAfr
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
-                        text = "🔄",
+                        text = "Обнов.",
                         onClick = onRefreshCurrentCategory
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
                     IptvMiniIconButton(
                         text = "M3U",
-                        onClick = onOpenQrPlaylistSetup
+                        onClick = {
+                            isClosing = true
+                            silenceAndStopPlayer()
+                            onOpenQrPlaylistSetup()
+                        }
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
+                    Spacer(modifier = Modifier.weight(1f))
                     IptvMiniIconButton(
                         text = "✕",
-                        onClick = onClose
+                        onClick = { closePlayerSafely() }
                     )
                 }
 
@@ -1243,9 +1341,9 @@ fun IptvPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x480F172A))
-                                .border(1.5.dp, GlassColors.BorderFocused, RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(GlassColors.IdleRowFill)
+                                .border(1.5.dp, GlassColors.BorderFocused, RoundedCornerShape(12.dp))
                                 .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
                             if (searchQuery.isEmpty()) {
@@ -1293,7 +1391,7 @@ fun IptvPlayerOverlay(
                     }
                     Text(
                         text = "Найдено: ${filteredChannels.size} из ${channels.size}",
-                        color = Color(0xFF7DD3FC),
+                        color = GlassColors.TextDim,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
@@ -1318,7 +1416,7 @@ fun IptvPlayerOverlay(
                     ) {
                         Text(
                             text = "⏳ Загружаю свежий список каналов...",
-                            color = Color(0xFFBAE6FD),
+                            color = GlassColors.TextMuted,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -1353,6 +1451,7 @@ fun IptvPlayerOverlay(
                         }
                     }
                 } else {
+                    val hasCurrentInList = currentChannel != null && filteredChannels.any { it.second.id == currentChannel.id }
                     LazyColumn(
                         state = channelListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1360,6 +1459,7 @@ fun IptvPlayerOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .onFocusChanged { isChannelListFocused = it.hasFocus }
                             .focusGroup()
                     ) {
                         itemsIndexed(
@@ -1369,9 +1469,7 @@ fun IptvPlayerOverlay(
                         ) { listIdx, (origNumber, channel) ->
                             val isPlaying = currentChannel?.id == channel.id
                             val isFav = channel.id in favoriteIds
-                            val isFocusAnchor = if (searchQuery.isNotBlank()) {
-                                listIdx == 0
-                            } else if (currentChannel != null) {
+                            val isFocusAnchor = if (searchQuery.isBlank() && hasCurrentInList) {
                                 isPlaying
                             } else {
                                 listIdx == 0
@@ -1422,12 +1520,8 @@ fun IptvPlayerOverlay(
                 modifier = Modifier
                     .width(380.dp)
                     .clip(ctrlShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xF00B1325), Color(0xF5070D1A))
-                        )
-                    )
-                    .border(1.2.dp, GlassColors.BorderSubtle, ctrlShape)
+                    .background(GlassColors.DrawerBrush)
+                    .border(1.dp, GlassColors.TopSpecularBrush, ctrlShape)
                     .padding(18.dp)
             ) {
                 Text(
@@ -1530,7 +1624,7 @@ private fun ChannelLogoBox(
         } else {
             Text(
                 text = fallbackText.take(2).uppercase(),
-                color = Color(0xFFBAE6FD),
+                color = GlassColors.BorderFocused,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1545,31 +1639,33 @@ private fun IptvCategoryChip(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(999.dp)
+    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color(0x660EA5E9) else Color(0x1EFFFFFF),
-            focusedContainerColor = Color(0xCC0284C7),
+            containerColor = if (isSelected) GlassColors.SelectedRowFill else GlassColors.IdleRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
-                BorderStroke(1.dp, if (isSelected) GlassColors.BorderFocused else Color(0x2AFFFFFF)),
+                BorderStroke(1.dp, if (isSelected) GlassColors.BorderFocused else Color.Transparent),
                 shape = shape
             ),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)
-        )
+            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
+        ),
+        modifier = Modifier.onFocusChanged { isFocused = it.isFocused }
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = if (isFocused) GlassColors.FocusPillContent else Color.White,
             fontSize = 12.5.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }
@@ -1586,26 +1682,31 @@ private fun IptvChannelRow(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
+    var isFocused by remember { mutableStateOf(false) }
+    val primaryInk = if (isFocused) GlassColors.FocusPillContent else Color.White
+    val secondaryInk = if (isFocused) GlassColors.FocusPillSubtitle else GlassColors.TextDim
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
         shape = ClickableSurfaceDefaults.shape(shape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isPlaying) Color(0x450EA5E9) else Color(0x18FFFFFF),
-            focusedContainerColor = Color(0x991D4ED8),
+            containerColor = if (isPlaying) GlassColors.SelectedRowFill else GlassColors.IdleRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
-                BorderStroke(1.dp, if (isPlaying) GlassColors.BorderFocused else Color(0x22FFFFFF)),
+                BorderStroke(1.dp, if (isPlaying) GlassColors.BorderFocused else Color.Transparent),
                 shape = shape
             ),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
+            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
         ),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { isFocused = it.isFocused }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1615,7 +1716,7 @@ private fun IptvChannelRow(
         ) {
             Text(
                 text = number.toString().padStart(2, '0'),
-                color = if (isPlaying) Color(0xFF7DD3FC) else Color(0xFF94A3B8),
+                color = if (isFocused) GlassColors.FocusPillSubtitle else if (isPlaying) GlassColors.BorderFocused else GlassColors.TextDim,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.width(26.dp)
@@ -1625,9 +1726,9 @@ private fun IptvChannelRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = channel.name,
-                    color = Color.White,
+                    color = primaryInk,
                     fontSize = 14.5.sp,
-                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (isPlaying || isFocused) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1637,7 +1738,7 @@ private fun IptvChannelRow(
                     } else {
                         channel.group
                     },
-                    color = if (epg != null) Color(0xFFBAE6FD) else Color(0xFF94A3B8),
+                    color = secondaryInk,
                     fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1649,13 +1750,13 @@ private fun IptvChannelRow(
                             .fillMaxWidth(0.85f)
                             .height(2.5.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0x2AFFFFFF))
+                            .background(if (isFocused) Color(0x33000000) else Color(0x2AFFFFFF))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(epg.progressFraction.coerceIn(0.04f, 1f))
                                 .fillMaxHeight()
-                                .background(GlassColors.AccentCyan)
+                                .background(if (isFocused) GlassColors.FocusPillContent else GlassColors.BorderFocused)
                         )
                     }
                 }
@@ -1693,28 +1794,30 @@ private fun IptvMiniIconButton(
     text: String,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(9.dp)
+    val shape = RoundedCornerShape(999.dp)
+    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.07f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0x22FFFFFF),
-            focusedContainerColor = Color(0xAA0284C7),
+            containerColor = GlassColors.SecondaryPillFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, Color(0x2EFFFFFF)), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)
-        )
+            border = Border(BorderStroke(0.dp, Color.Transparent), shape = shape),
+            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
+        ),
+        modifier = Modifier.onFocusChanged { isFocused = it.isFocused }
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = if (isFocused) GlassColors.FocusPillContent else Color.White,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         )
     }
 }
@@ -1727,25 +1830,26 @@ private fun IptvGlassButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
+    var isFocused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isAccent) Color(0x660EA5E9) else Color(0x24FFFFFF),
-            focusedContainerColor = Color(0xCC0284C7),
+            containerColor = if (isAccent) GlassColors.SelectedRowFill else GlassColors.IdleRowFill,
+            focusedContainerColor = GlassColors.FocusPillContainer,
             contentColor = Color.White,
-            focusedContentColor = Color.White
+            focusedContentColor = GlassColors.FocusPillContent
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(
-                BorderStroke(1.dp, if (isAccent) GlassColors.BorderFocused else Color(0x30FFFFFF)),
+                BorderStroke(1.dp, if (isAccent) GlassColors.BorderSubtle else Color.Transparent),
                 shape = shape
             ),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)
+            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent), shape = shape)
         ),
-        modifier = modifier
+        modifier = modifier.onFocusChanged { isFocused = it.isFocused }
     ) {
         Box(
             modifier = Modifier
@@ -1755,7 +1859,7 @@ private fun IptvGlassButton(
         ) {
             Text(
                 text = text,
-                color = Color.White,
+                color = if (isFocused) GlassColors.FocusPillContent else Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1

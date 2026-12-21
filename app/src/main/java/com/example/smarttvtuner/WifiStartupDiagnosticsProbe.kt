@@ -253,8 +253,16 @@ object WifiStartupDiagnosticsProbe {
     @Volatile
     var onConnectivityChanged: (() -> Unit)? = null
 
+    private fun isActiveFor(context: Context): Boolean {
+        return RemoteQuirksManager.isProbeEnabled(
+            context = context,
+            probeName = "wifi_startup",
+            defaultEnabled = PROBE_ENABLED
+        )
+    }
+
     fun install(context: Context) {
-        if (!PROBE_ENABLED) return
+        if (!isActiveFor(context)) return
         val ctx = context.applicationContext
         appContext = ctx
         registerNetworkCallbackOnce(ctx)
@@ -266,13 +274,13 @@ object WifiStartupDiagnosticsProbe {
     }
 
     fun onBootCompleted(context: Context) {
-        if (!PROBE_ENABLED) return
+        if (!isActiveFor(context)) return
         install(context)
         startMonitoringWindow(context.applicationContext, "boot_completed")
     }
 
     fun onScreenWake(context: Context) {
-        if (!PROBE_ENABLED) return
+        if (!isActiveFor(context)) return
         install(context)
         startMonitoringWindow(context.applicationContext, "screen_wake")
     }

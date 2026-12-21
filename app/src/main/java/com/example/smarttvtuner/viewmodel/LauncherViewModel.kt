@@ -125,6 +125,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             weatherCity = initialCachedWeather?.city ?: getSavedWeatherCity(),
             weatherConditionTag = initialCachedWeather?.conditionTag ?: "clear",
             weatherHourly = initialCachedWeather?.hourly.orEmpty(),
+            weatherDaily = initialCachedWeather?.daily.orEmpty(),
+            coreStackStatus = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext),
+            isTorrServeInstalled = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext).torrServeInstalled,
             wallpaperUrl = initialWallpaper.url,
             wallpaperMode = envManager.getWallpaperMode(),
             wallpaperModeLabel = envManager.getWallpaperModeLabel(),
@@ -137,7 +140,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             diagnosticsStatus = DiagnosticsReporter.getLastUploadStatus(appContext).ifBlank { null },
             remoteBindings = RemoteButtonManager.getAllBindings(appContext),
             personalization = DesktopPersonalizationStore.load(appContext),
-            connectivityStatus = QuickConnectivityHelper.queryStatus(appContext)
+            connectivityStatus = QuickConnectivityHelper.queryStatus(appContext),
+            uiThemeStyle = com.example.smarttvtuner.ui.theme.UiThemeStore.load(appContext).also {
+                com.example.smarttvtuner.ui.theme.GlassColors.applyStyle(it)
+            },
+            featureModulesOverview = com.example.smarttvtuner.FeatureModulesOverview(
+                modules = com.example.smarttvtuner.FeatureModuleManager.inspectModuleStates(appContext),
+                autoPurgeEnabled = com.example.smarttvtuner.FeatureModuleManager.isAutoPurgeEnabled(appContext)
+            ),
+            selfTestSummary = com.example.smarttvtuner.SelfTestEngine.getLastSummary(appContext)
         )
     )
     val uiState: StateFlow<LauncherUiState> = _uiState.asStateFlow()
@@ -159,6 +170,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var sleepClockOffJob: Job? = null
     private var wallpaperToastJob: Job? = null
     private var lampaRecsJob: Job? = null
+    private var iptvLoadJob: Job? = null
     private var autoUpdateCheckJob: Job? = null
     private val unknownSourcesPromptCounts = mutableMapOf<String, Int>()
     @Volatile
@@ -186,10 +198,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 refreshWatchShelvesState()
             }
         }
-        // Критический путь холодного старта (0 мс): плитки + сервер + конфигурация платформы
-        webServer.start()
+        // Критический путь холодного старта (0 мс): плитки + конфигурация платформы + ленивые модули
+        if (com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE)) {
+            webServer.start()
+        }
         loadAllApps()
-        startWallpaperRotationLoop()
+        if (com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.LIVE_WALLPAPERS)) {
+            startWallpaperRotationLoop()
+        }
         resetIdleSleepTimer()
         autoConfigureForDetectedPlatform()
 
@@ -201,7 +217,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             delay(1_100L)
-            if (_uiState.value.personalization.showRecommendationsShelf) {
+            if (_uiState.value.personalization.showRecommendationsShelf &&
+                com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.LAMPA_RECS)
+            ) {
                 loadLampaRecommendations(
                     genreId = lampaRecsManager.getLastSelectedGenreId(),
                     forceRefresh = false,
@@ -211,7 +229,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             delay(3_500L)
-            iptvManager.preloadPrimaryCategories()
+            if (com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.IPTV)) {
+                iptvManager.preloadPrimaryCategories()
+            }
+        }
+        viewModelScope.launch {
+            delay(4_500L)
+            com.example.smarttvtuner.RemoteQuirksManager.syncIfStaleAsync(appContext)
+        }
+        viewModelScope.launch {
+            delay(7_500L)
+            if (com.example.smarttvtuner.SelfTestEngine.shouldRunAutomaticForCurrentVersion(appContext)) {
+                val passport = com.example.smarttvtuner.SelfTestEngine.runSelfTest(
+                    context = appContext,
+                    trigger = "post_install",
+                    force = false
+                )
+                _uiState.update { it.copy(selfTestSummary = passport.summaryBadge) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(9_000L)
+            val (purgedCount, freedBytes) = com.example.smarttvtuner.FeatureModuleManager.runIdleAutoPurgeIfDue(appContext)
+            if (purgedCount > 0 && freedBytes > 0L) {
+                refreshFeatureModulesOverviewState()
+            }
         }
         ensureLampaInstalledOnFirstLaunch()
         bootstrapAfrOnFirstRun()
@@ -230,6 +272,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val profile = TvPlatformDetector.detect(appContext)
         val currentState = queryDefaultLauncherState()
         _uiState.update { it.copy(defaultLauncherState = currentState) }
+
+        // На Android TV с локальным ADB мягко восстанавливаем Accessibility-перехватчик, если система сбросила его после обновления
+        if (!profile.useZeroAdbMode && adbManager.isLocalAdbUsable()) {
+            viewModelScope.launch {
+                delay(2_200L)
+                val healed = com.example.smarttvtuner.CoreStackBootstrapManager.ensureVoiceAccessibilityViaLocalAdb(
+                    appContext,
+                    adbManager
+                )
+                if (healed) {
+                    _uiState.update { it.copy(defaultLauncherState = queryDefaultLauncherState()) }
+                }
+            }
+        }
 
         // На 1–2 ГБ Android TV боксах с активным локальным ADB однократно ускоряем системные анимации (0.5x)
         if (profile.tuning.autoAccelerateSystemAnimations && !profile.useZeroAdbMode && adbManager.isLocalAdbUsable()) {
@@ -434,11 +490,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setSleepMode(enabled: Boolean) {
         sleepClockOffJob?.cancel()
         if (enabled) {
+            iptvLoadJob?.cancel()
             _uiState.update {
                 it.copy(
                     isSleepMode = true,
                     isSleepScreenBlackedOut = false,
-                    activeOverlay = ActiveOverlay.None
+                    activeOverlay = ActiveOverlay.None,
+                    iptvCurrentChannel = null
                 )
             }
             val clockDurationMin = _uiState.value.sleepClockDurationMin
@@ -474,14 +532,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun resetToCleanHomeScreen() {
         sleepClockOffJob?.cancel()
+        iptvLoadJob?.cancel()
         aiManager.stopSpeaking()
         VoiceButtonService.setKeyCaptureListener(null)
+        if (!com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE)) {
+            webServer.stop()
+        }
+        val hadIptvOpen = _uiState.value.activeOverlay is ActiveOverlay.IptvPlayer
         _uiState.update {
             it.copy(
                 isSleepMode = false,
                 isSleepScreenBlackedOut = false,
                 isDrawerExpanded = false,
+                isHourlyWeatherExpanded = false,
                 activeOverlay = ActiveOverlay.None,
+                iptvCurrentChannel = null,
                 cardVoiceContext = null,
                 isListening = false,
                 isCapturingRemoteKey = false,
@@ -489,13 +554,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 focusTargetEvent = FocusTargetEvent(shelf = ShelfType.FAVORITES)
             )
         }
+        if (hadIptvOpen) {
+            runCatching {
+                coil.Coil.imageLoader(appContext).memoryCache?.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            }
+        }
         resetIdleSleepTimer()
     }
 
     fun dismissOverlay() {
+        iptvLoadJob?.cancel()
         aiManager.stopSpeaking()
         VoiceButtonService.setKeyCaptureListener(null)
         val closingOverlay = _uiState.value.activeOverlay
+        if (closingOverlay is ActiveOverlay.IptvPlayer) {
+            runCatching {
+                coil.Coil.imageLoader(appContext).memoryCache?.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+            }
+        }
+        if (closingOverlay is ActiveOverlay.QrKeys &&
+            !com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE)
+        ) {
+            webServer.stop()
+        }
         if (closingOverlay is ActiveOverlay.WhatsNew) {
             com.example.smarttvtuner.ReleaseNotesManager.markWhatsNewSeen(
                 appContext,
@@ -510,6 +591,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.None,
+                iptvCurrentChannel = if (closingOverlay is ActiveOverlay.IptvPlayer) null else it.iptvCurrentChannel,
                 cardVoiceContext = null,
                 isListening = false,
                 isCityVoiceListening = false,
@@ -557,10 +639,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openWelcomeWizard() {
         onUserInteraction()
         val launcherState = queryDefaultLauncherState()
+        val stackStatus = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.WelcomeWizard,
-                defaultLauncherState = launcherState
+                defaultLauncherState = launcherState,
+                coreStackStatus = stackStatus,
+                isLampaInstalled = stackStatus.lampaInstalled,
+                isTorrServeInstalled = stackStatus.torrServeInstalled,
+                isSmartTubeInstalled = stackStatus.smartTubeInstalled,
+                onboardingVoiceStatus = null,
+                onboardingVoicePassed = false,
+                onboardingVoiceFailed = false
             )
         }
     }
@@ -592,6 +682,178 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 isCapturingRemoteKey = false,
                 capturedRemoteKeyCode = null
             )
+        }
+    }
+
+    fun cycleUiThemeStyle() {
+        onUserInteraction()
+        val next = _uiState.value.uiThemeStyle.next()
+        com.example.smarttvtuner.ui.theme.UiThemeStore.save(appContext, next)
+        com.example.smarttvtuner.ui.theme.GlassColors.applyStyle(next)
+        _uiState.update { it.copy(uiThemeStyle = next) }
+        showToast(next.fullLabel)
+    }
+
+    fun runManualSelfTest() {
+        onUserInteraction()
+        _uiState.update { it.copy(selfTestSummary = "Проверяю системы ТВ...") }
+        viewModelScope.launch {
+            val passport = com.example.smarttvtuner.SelfTestEngine.runSelfTest(
+                context = appContext,
+                trigger = "manual",
+                force = true
+            )
+            _uiState.update { it.copy(selfTestSummary = passport.summaryBadge) }
+            showToast("Самопроверка: ${passport.summaryBadge}")
+        }
+    }
+
+    private fun refreshFeatureModulesOverviewState(
+        packsOverride: List<com.example.smarttvtuner.RemoteFeaturePack>? = null,
+        statusMsg: String? = null,
+        isLoadingPacks: Boolean? = null,
+        busyPackId: String? = null
+    ) {
+        val modules = com.example.smarttvtuner.FeatureModuleManager.inspectModuleStates(appContext)
+        val packsBytes = com.example.smarttvtuner.FeatureModuleManager.measureInstalledPacksBytes(appContext)
+        val totalBytes = modules.sumOf { it.cacheBytes } + packsBytes
+        val autoPurge = com.example.smarttvtuner.FeatureModuleManager.isAutoPurgeEnabled(appContext)
+        _uiState.update { state ->
+            val cur = state.featureModulesOverview
+            state.copy(
+                featureModulesOverview = cur.copy(
+                    modules = modules,
+                    packs = packsOverride ?: cur.packs,
+                    autoPurgeEnabled = autoPurge,
+                    totalCacheBytes = totalBytes,
+                    isLoadingPacks = isLoadingPacks ?: cur.isLoadingPacks,
+                    busyPackId = busyPackId,
+                    statusMessage = statusMsg ?: cur.statusMessage
+                )
+            )
+        }
+    }
+
+    fun openFeatureModules() {
+        onUserInteraction()
+        refreshFeatureModulesOverviewState(isLoadingPacks = true, statusMsg = null)
+        _uiState.update { it.copy(activeOverlay = ActiveOverlay.FeatureModules) }
+        viewModelScope.launch {
+            val (packs, note) = com.example.smarttvtuner.FeatureModuleManager.fetchAvailablePacks(appContext)
+            refreshFeatureModulesOverviewState(
+                packsOverride = packs,
+                statusMsg = note,
+                isLoadingPacks = false
+            )
+        }
+    }
+
+    fun toggleFeatureModule(id: com.example.smarttvtuner.FeatureModuleId) {
+        onUserInteraction()
+        val currentlyEnabled = com.example.smarttvtuner.FeatureModuleManager.isModuleEnabled(appContext, id)
+        val nextEnabled = !currentlyEnabled
+        com.example.smarttvtuner.FeatureModuleManager.setModuleEnabled(appContext, id, nextEnabled)
+        viewModelScope.launch {
+            var freedBytes = 0L
+            if (!nextEnabled) {
+                freedBytes = withContext(Dispatchers.IO) {
+                    when (id) {
+                        com.example.smarttvtuner.FeatureModuleId.IPTV -> {
+                            iptvLoadJob?.cancel()
+                            iptvManager.clearCaches() + iptvEpgManager.clearCaches()
+                        }
+                        com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE -> {
+                            webServer.stop()
+                            0L
+                        }
+                        com.example.smarttvtuner.FeatureModuleId.AI_ASSISTANT -> {
+                            aiManager.stopSpeaking()
+                            0L
+                        }
+                        com.example.smarttvtuner.FeatureModuleId.LAMPA_RECS -> {
+                            lampaRecsJob?.cancel()
+                            _uiState.update { it.copy(lampaRecommendations = emptyList()) }
+                            com.example.smarttvtuner.FeatureModuleManager.purgeModuleDiskCache(appContext, id)
+                        }
+                        com.example.smarttvtuner.FeatureModuleId.LIVE_WALLPAPERS -> {
+                            com.example.smarttvtuner.FeatureModuleManager.purgeModuleDiskCache(appContext, id)
+                        }
+                    }
+                }
+                val freedStr = if (freedBytes > 0L) {
+                    " · очищено ${com.example.smarttvtuner.FeatureModuleManager.formatBytesShort(freedBytes)}"
+                } else ""
+                showToast("${id.title}: выкл$freedStr")
+            } else {
+                when (id) {
+                    com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE -> webServer.start()
+                    com.example.smarttvtuner.FeatureModuleId.LIVE_WALLPAPERS -> startWallpaperRotationLoop()
+                    com.example.smarttvtuner.FeatureModuleId.LAMPA_RECS -> {
+                        if (_uiState.value.personalization.showRecommendationsShelf) {
+                            loadLampaRecommendations(lampaRecsManager.getLastSelectedGenreId(), forceRefresh = false, prefetchNext = false)
+                        }
+                    }
+                    else -> Unit
+                }
+                showToast("${id.title}: включено")
+            }
+            refreshFeatureModulesOverviewState()
+        }
+    }
+
+    fun toggleAutoPurgeUnused() {
+        onUserInteraction()
+        val next = !com.example.smarttvtuner.FeatureModuleManager.isAutoPurgeEnabled(appContext)
+        com.example.smarttvtuner.FeatureModuleManager.setAutoPurgeEnabled(appContext, next)
+        refreshFeatureModulesOverviewState()
+        showToast(
+            if (next) "Автоочистка неиспользуемых модулей (14 дн): ВКЛ"
+            else "Автоочистка неиспользуемых модулей: ВЫКЛ"
+        )
+    }
+
+    fun purgeUnusedModulesNow() {
+        onUserInteraction()
+        viewModelScope.launch {
+            val (count, freed) = withContext(Dispatchers.IO) {
+                com.example.smarttvtuner.FeatureModuleManager.runIdleAutoPurgeIfDue(appContext, force = true)
+            }
+            val msg = if (freed > 0L) {
+                "Очищено модулей: $count (освобождено ${com.example.smarttvtuner.FeatureModuleManager.formatBytesShort(freed)})"
+            } else {
+                "Неиспользуемых кэшей не найдено — память чиста"
+            }
+            refreshFeatureModulesOverviewState(statusMsg = msg)
+            showToast(msg)
+        }
+    }
+
+    fun installOrRemoveFeaturePack(pack: com.example.smarttvtuner.RemoteFeaturePack) {
+        onUserInteraction()
+        if (_uiState.value.featureModulesOverview.busyPackId != null) return
+        viewModelScope.launch {
+            refreshFeatureModulesOverviewState(busyPackId = pack.id)
+            if (pack.isInstalled) {
+                val (ok, freed) = withContext(Dispatchers.IO) {
+                    com.example.smarttvtuner.FeatureModuleManager.removePack(appContext, pack.id)
+                }
+                val msg = if (ok) {
+                    "Удалено «${pack.title}» (освобождено ${com.example.smarttvtuner.FeatureModuleManager.formatBytesShort(freed)})"
+                } else {
+                    "Пакет уже удалён"
+                }
+                val (packs, _) = com.example.smarttvtuner.FeatureModuleManager.fetchAvailablePacks(appContext)
+                refreshFeatureModulesOverviewState(packsOverride = packs, statusMsg = msg, busyPackId = null)
+                showToast(msg)
+            } else {
+                val (ok, msg) = com.example.smarttvtuner.FeatureModuleManager.installPack(appContext, pack)
+                if (ok && pack.kind == "lampa_preset") {
+                    applyLampaPresetFromGithub(autoRestoreInLampa = false, force = true)
+                }
+                val (packs, _) = com.example.smarttvtuner.FeatureModuleManager.fetchAvailablePacks(appContext)
+                refreshFeatureModulesOverviewState(packsOverride = packs, statusMsg = msg, busyPackId = null)
+                showToast(msg)
+            }
         }
     }
 
@@ -841,10 +1103,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openAggregatorCatalog() {
         onUserInteraction()
         val catalog = buildAggregatorCatalog()
+        val stackStatus = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
         _uiState.update {
             it.copy(
                 activeOverlay = ActiveOverlay.AggregatorCatalog,
-                aggregatorCatalog = catalog
+                aggregatorCatalog = catalog,
+                coreStackStatus = stackStatus,
+                isLampaInstalled = stackStatus.lampaInstalled,
+                isTorrServeInstalled = stackStatus.torrServeInstalled,
+                isSmartTubeInstalled = stackStatus.smartTubeInstalled
             )
         }
     }
@@ -930,9 +1197,133 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         installAggregator(lampaItem)
     }
 
+    fun quickInstallTorrServe() {
+        val tsItem = buildAggregatorCatalog().firstOrNull { it.id == "torrserve" } ?: return
+        installAggregator(tsItem)
+    }
+
     fun quickInstallSmartTube() {
         val stItem = buildAggregatorCatalog().firstOrNull { it.id == "smarttube" } ?: return
         installAggregator(stItem)
+    }
+
+    /**
+     * Этап S1: автонастройка базовой «Большой четвёрки» в 1 нажатие:
+     * устанавливает недостающие Lampa / TorrServe / SmartTube, применяет пресет Lampa с http://127.0.0.1:8090
+     * и настраивает безопасный RAM-кэш TorrServe под класс устройства.
+     */
+    fun bootstrapCoreStackAll() {
+        onUserInteraction()
+        if (_uiState.value.isBootstrappingCoreStack || _uiState.value.installingAggregatorId != null) {
+            showToast("Дождитесь завершения текущей настройки базы")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBootstrappingCoreStack = true,
+                    coreStackProgressText = "Проверяю базовый стек (IPTV · Lampa · TorrServe · SmartTube)..."
+                )
+            }
+            val summaryParts = mutableListOf<String>()
+            try {
+                val coreIds = listOf("lampa", "torrserve", "smarttube")
+                val catalogById = buildAggregatorCatalog().associateBy { it.id }
+                var stoppedForUserInstallPrompt = false
+
+                for (id in coreIds) {
+                    val item = catalogById[id] ?: continue
+                    if (item.isInstalled) continue
+                    _uiState.update {
+                        it.copy(
+                            installingAggregatorId = item.id,
+                            coreStackProgressText = "Устанавливаю ${item.title}..."
+                        )
+                    }
+                    val sb = StringBuilder()
+                    val outcome = withContext(Dispatchers.IO) {
+                        val url = adbManager.resolveGithubApkUrl(item.githubRepo, item.preferredKeyword)
+                        if (url == null) {
+                            ApkInstallOutcome.FAILED
+                        } else {
+                            adbManager.downloadAndInstallApkDetailed(
+                                appTitle = item.title,
+                                familyKey = item.id,
+                                defaultPackageName = item.packageName,
+                                downloadUrl = url,
+                                log = sb,
+                                allowSystemInstallerFallback = true,
+                                onStage = { stage ->
+                                    viewModelScope.launch(Dispatchers.Main) {
+                                        _uiState.update { st -> st.copy(coreStackProgressText = stage) }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    when (outcome) {
+                        ApkInstallOutcome.INSTALLED_SILENTLY,
+                        ApkInstallOutcome.ALREADY_INSTALLED -> summaryParts.add("${item.title}: ✓")
+                        ApkInstallOutcome.OPENED_SYSTEM_INSTALLER,
+                        ApkInstallOutcome.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
+                            pendingAppListRefreshAfterInstall = true
+                            stoppedForUserInstallPrompt = true
+                            summaryParts.add("${item.title}: подтвердите на экране")
+                            break
+                        }
+                        ApkInstallOutcome.SIGNATURE_MISMATCH -> summaryParts.add("${item.title}: другая подпись (удалите старую)")
+                        ApkInstallOutcome.FAILED -> summaryParts.add("${item.title}: ошибка")
+                    }
+                }
+
+                _uiState.update { it.copy(installingAggregatorId = null) }
+
+                val statusNow = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
+                if (!stoppedForUserInstallPrompt && statusNow.torrServeInstalled) {
+                    _uiState.update {
+                        it.copy(coreStackProgressText = "Настраиваю RAM-кэш TorrServe (${statusNow.recommendedTorrServeCacheMb} МБ)...")
+                    }
+                    val (tsOk, tsMsg) = com.example.smarttvtuner.CoreStackBootstrapManager.tuneTorrServeForDevice(
+                        context = appContext,
+                        adbManager = adbManager,
+                        force = true
+                    )
+                    summaryParts.add(if (tsOk) "TorrServe ${statusNow.recommendedTorrServeCacheMb} МБ: ✓" else tsMsg)
+                }
+
+                if (!stoppedForUserInstallPrompt && statusNow.lampaInstalled) {
+                    _uiState.update {
+                        it.copy(coreStackProgressText = "Применяю пресет Lampa + связку TorrServe (127.0.0.1:8090)...")
+                    }
+                    val (_, lampaMsg) = adbManager.syncLampaPresetFromGithub(
+                        autoRestoreInLampa = true,
+                        force = true
+                    )
+                    summaryParts.add(lampaMsg)
+                }
+            } finally {
+                val finalStatus = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
+                val updatedCatalog = buildAggregatorCatalog()
+                _uiState.update {
+                    it.copy(
+                        isBootstrappingCoreStack = false,
+                        installingAggregatorId = null,
+                        coreStackProgressText = null,
+                        aggregatorCatalog = updatedCatalog,
+                        coreStackStatus = finalStatus,
+                        isLampaInstalled = finalStatus.lampaInstalled,
+                        isTorrServeInstalled = finalStatus.torrServeInstalled,
+                        isSmartTubeInstalled = finalStatus.smartTubeInstalled
+                    )
+                }
+                loadAllApps()
+            }
+            val finalBadge = _uiState.value.coreStackStatus.summaryBadge
+            showToast(
+                if (summaryParts.isNotEmpty()) "$finalBadge · ${summaryParts.joinToString(" | ")}"
+                else finalBadge
+            )
+        }
     }
 
     fun autoDetectWeatherCityNow() {
@@ -974,6 +1365,59 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val extracted = AiAssistantManager.extractCityFromWeatherPhrase("погода $clean") ?: clean
         saveWeatherCity(extracted)
         dismissOverlay()
+    }
+
+    fun onOnboardingWeatherVoiceResult(spoken: String) {
+        val clean = spoken.trim()
+        if (clean.isEmpty()) {
+            onOnboardingWeatherVoiceFailed(-1, "Пустой ответ распознавания", "unknown")
+            return
+        }
+        val extracted = AiAssistantManager.extractCityFromWeatherPhrase("погода $clean") ?: clean
+        saveWeatherCity(extracted)
+        com.example.smarttvtuner.DiagnosticsReporter.breadcrumb("VOICE_ONBOARD", "PASS city=$extracted")
+        _uiState.update {
+            it.copy(
+                isCityVoiceListening = false,
+                onboardingVoicePassed = true,
+                onboardingVoiceFailed = false,
+                onboardingVoiceStatus = "Город $extracted установлен — голос и микрофон работают!"
+            )
+        }
+    }
+
+    fun onOnboardingWeatherVoiceFailed(errorCode: Int, reason: String, audioSummary: String) {
+        _uiState.update {
+            it.copy(
+                isCityVoiceListening = false,
+                onboardingVoicePassed = false,
+                onboardingVoiceFailed = true,
+                onboardingVoiceStatus = "Микрофон не откликнулся ($reason) — отчёт отправлен. Выберите «Определить автоматически»."
+            )
+        }
+        com.example.smarttvtuner.DiagnosticsReporter.recordBehavioralAnomaly(
+            code = "voice_onboarding_city_failed",
+            expectedOutcome = "При настройке города погоды на первом запуске голосовой ввод с пульта должен распознать название города",
+            actualOutcome = "[${android.os.Build.MODEL} / API ${android.os.Build.VERSION.SDK_INT}] Ошибка голоса в мастере погоды: $reason (code=$errorCode)",
+            extra = mapOf(
+                "voice_error_code" to errorCode.toString(),
+                "audio_inputs" to audioSummary,
+                "overlay" to "WelcomeWizard"
+            )
+        )
+    }
+
+    fun autoDetectWeatherCityInWizard() {
+        onUserInteraction()
+        com.example.smarttvtuner.DiagnosticsReporter.breadcrumb("VOICE_ONBOARD", "Skipped via auto-detect (no_mic_remote)")
+        autoDetectWeatherCityNow()
+        _uiState.update {
+            it.copy(
+                isCityVoiceListening = false,
+                onboardingVoiceFailed = false,
+                onboardingVoiceStatus = "Город определяется автоматически по сети"
+            )
+        }
     }
 
     fun installAggregator(item: AggregatorInstallItem) {
@@ -1044,6 +1488,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     showToast("✅ ${item.title} установлен!")
                     if (item.id == "lampa") {
                         applyLampaPresetFromGithub(autoRestoreInLampa = true, force = true)
+                    } else if (item.id == "torrserve") {
+                        viewModelScope.launch {
+                            val (_, msg) = com.example.smarttvtuner.CoreStackBootstrapManager.tuneTorrServeForDevice(
+                                context = appContext,
+                                adbManager = adbManager,
+                                force = true
+                            )
+                            val updatedStack = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
+                            _uiState.update {
+                                it.copy(
+                                    coreStackStatus = updatedStack,
+                                    isTorrServeInstalled = updatedStack.torrServeInstalled
+                                )
+                            }
+                            showToast(msg)
+                        }
                     }
                 }
                 ApkInstallOutcome.OPENED_SYSTEM_INSTALLER -> {
@@ -1101,7 +1561,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val base = aiDialogEntries.joinToString("\n\n──────────\n\n")
         return when {
             footerStatus.isNullOrBlank() -> base.ifBlank {
-                "Нажми «ГОЛОС» или введи команду («Найди Дюну», «Посоветуй комедию», «Погода в Киеве»)."
+                "Нажми «ГОЛОС» или введи команду («Найди Дюну», «Включи спорт», «Сделай громче», «Очисти память», «Не грузится Lampa»)."
             }
             base.isBlank() -> footerStatus
             else -> "$base\n\n──────────\n\n$footerStatus"
@@ -1379,14 +1839,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isHourlyWeatherExpanded = false) }
             return
         }
+        val needsRefresh = _uiState.value.weatherDaily.size < 3 || _uiState.value.weatherHourly.isEmpty()
         _uiState.update {
             it.copy(
                 isHourlyWeatherExpanded = true,
-                isHourlyWeatherLoading = it.weatherHourly.isEmpty(),
+                isHourlyWeatherLoading = needsRefresh,
                 hourlyWeatherError = null
             )
         }
-        loadHourlyForecast(forceRefresh = _uiState.value.weatherHourly.isEmpty())
+        loadHourlyForecast(forceRefresh = needsRefresh)
     }
 
     fun closeHourlyWeather() {
@@ -1414,8 +1875,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     weatherCity = info.city,
                     weatherConditionTag = info.conditionTag,
                     weatherHourly = info.hourly,
+                    weatherDaily = info.daily,
                     isHourlyWeatherLoading = false,
-                    hourlyWeatherError = if (info.hourly.isEmpty()) "Не удалось загрузить прогноз" else null
+                    hourlyWeatherError = if (info.daily.isEmpty() && info.hourly.isEmpty()) "Не удалось загрузить прогноз" else null
                 )
             }
         }
@@ -1433,6 +1895,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openQrKeys() {
         onUserInteraction()
+        com.example.smarttvtuner.FeatureModuleManager.markModuleUsed(appContext, com.example.smarttvtuner.FeatureModuleId.WEB_REMOTE)
+        webServer.start()
         _uiState.update {
             it.copy(activeOverlay = ActiveOverlay.QrKeys(serverUrl = webServer.getServerUrl()))
         }
@@ -1467,6 +1931,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         cardContext: CardVoiceContext? = null
     ) {
         onUserInteraction()
+        com.example.smarttvtuner.FeatureModuleManager.markModuleUsed(appContext, com.example.smarttvtuner.FeatureModuleId.AI_ASSISTANT)
         aiManager.stopSpeaking()
         val historyText = cardContext?.let {
             "Карточка «${it.item.label}»: скажите «в избранное», «убрать из избранного», «влево», «вправо» или «удалить»."
@@ -1528,7 +1993,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 aiHistory = renderAiDialog(footerStatus = statusText),
                 isListening = listening,
-                isCityVoiceListening = if (it.activeOverlay is ActiveOverlay.CityPicker) listening else false
+                isCityVoiceListening = if (it.activeOverlay is ActiveOverlay.CityPicker || it.activeOverlay is ActiveOverlay.WelcomeWizard) listening else false
             )
         }
     }
@@ -1589,11 +2054,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     it.packageName.contains("smarttube", ignoreCase = true) ||
                         it.packageName.contains("vanced.tuber", ignoreCase = true)
                 }
+                val stackStatus = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
                 bindShelves(focusShelf = focusShelf, focusPackage = focusPackage)
                 _uiState.update {
                     it.copy(
-                        isLampaInstalled = lampaInstalledNow,
-                        isSmartTubeInstalled = smartTubeInstalledNow,
+                        isLampaInstalled = lampaInstalledNow || stackStatus.lampaInstalled,
+                        isTorrServeInstalled = stackStatus.torrServeInstalled,
+                        isSmartTubeInstalled = smartTubeInstalledNow || stackStatus.smartTubeInstalled,
+                        coreStackStatus = stackStatus,
                         aggregatorCatalog = if (it.activeOverlay is ActiveOverlay.AggregatorCatalog) {
                             buildAggregatorCatalog()
                         } else {
@@ -1881,7 +2349,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         weatherTemp = fallback?.temp ?: weather.temp,
                         weatherCity = fallback?.city ?: envManager.getCity(),
                         weatherConditionTag = fallback?.conditionTag ?: it.weatherConditionTag,
-                        weatherHourly = fallback?.hourly ?: it.weatherHourly
+                        weatherHourly = fallback?.hourly ?: it.weatherHourly,
+                        weatherDaily = fallback?.daily ?: it.weatherDaily
                     )
                 }
                 showToast("Город «$cityOverride» не найден")
@@ -1897,6 +2366,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     weatherCity = weather.city,
                     weatherConditionTag = weather.conditionTag,
                     weatherHourly = weather.hourly,
+                    weatherDaily = weather.daily,
                     hourlyWeatherError = null,
                     wallpaperUrl = if (envManager.getWallpaperMode() == "weather") resolved.url else it.wallpaperUrl
                 )
@@ -1915,7 +2385,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         onUserInteraction()
         envManager.setWallpaperMode(modeKey)
         viewModelScope.launch {
-            if (modeKey == "bing") {
+            if (modeKey == "bing" || modeKey == "minimal4k") {
                 envManager.refreshDynamicFeedsIfNeeded(force = true)
             }
             val resolved = envManager.resolveWallpaper(_uiState.value.weatherConditionTag)
@@ -1946,7 +2416,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             } else {
                 envManager.stepWallpaperOffset(delta)
             }
-            if (envManager.getWallpaperMode() == "bing") {
+            if (envManager.getWallpaperMode() == "bing" || envManager.getWallpaperMode() == "minimal4k") {
                 envManager.refreshDynamicFeedsIfNeeded()
             }
             val resolved = envManager.resolveWallpaper(_uiState.value.weatherConditionTag)
@@ -1972,7 +2442,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     weatherTemp = weather.temp,
                     weatherCity = weather.city,
                     weatherConditionTag = weather.conditionTag,
-                    weatherHourly = weather.hourly
+                    weatherHourly = weather.hourly,
+                    weatherDaily = weather.daily
                 )
             }
             envManager.refreshDynamicFeedsIfNeeded()
@@ -1992,7 +2463,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             while (true) {
                 delay(300_000L)
                 if (!_uiState.value.isSleepMode && envManager.isRotatingMode()) {
-                    if (envManager.getWallpaperMode() == "bing") {
+                    if (envManager.getWallpaperMode() == "bing" || envManager.getWallpaperMode() == "minimal4k") {
                         envManager.refreshDynamicFeedsIfNeeded()
                     }
                     val resolved = envManager.resolveWallpaper(_uiState.value.weatherConditionTag)
@@ -2128,6 +2599,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onSystemScreenOff() {
+        // КРИТИЧНО: при выключении ТВ кнопкой POWER немедленно закрываем IPTV и останавливаем все потоки,
+        // чтобы звук телеканала никогда не продолжал играть в фоне/сне.
+        iptvLoadJob?.cancel()
+        aiManager.stopSpeaking()
+        if (_uiState.value.activeOverlay is ActiveOverlay.IptvPlayer) {
+            dismissOverlay()
+        }
+    }
+
     fun onSystemScreenWake() {
         scheduleAutoCheckSelfUpdate(delayMs = 3_500L)
         DiagnosticsReporter.triggerFlushAsync()
@@ -2150,11 +2631,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (!check.reachable) return@launch
             lastAutoUpdateCheckMs = System.currentTimeMillis()
             if (check.hasUpdate && !check.downloadUrl.isNullOrBlank()) {
+                val badge = if (check.isDeviceHotfix) {
+                    "Спецпатч для вашего ТВ ${check.latestTag} — нажмите для установки"
+                } else {
+                    "Доступно ${check.latestTag} — нажмите для установки"
+                }
                 _uiState.update {
-                    it.copy(selfUpdateStatus = "🆕 Доступно ${check.latestTag} — нажмите для установки")
+                    it.copy(selfUpdateStatus = badge)
                 }
                 if (!_uiState.value.isSleepMode && _uiState.value.activeOverlay !is ActiveOverlay.IptvPlayer) {
-                    showWallpaperPill("🆕 Доступно обновление New Smart ${check.latestTag} · Настройки → Обновить")
+                    val pillText = if (check.isDeviceHotfix) {
+                        "Доступен спецпатч New Smart ${check.latestTag} для вашего ТВ · Настройки → Обновления"
+                    } else {
+                        "Доступно обновление New Smart ${check.latestTag} · Настройки → Обновления"
+                    }
+                    showWallpaperPill(pillText)
                 }
             }
             // Тихо синхронизируем свежий пресет Lampa с GitHub в /sdcard/Documents/LAMPA/ (без прерывания просмотра)
@@ -2351,6 +2842,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     check.latestTag,
                     check.releaseNotes
                 )
+                if (check.isDeviceHotfix && check.hotfixId.isNotBlank()) {
+                    com.example.smarttvtuner.OtaManifestManager.recordPendingHotfixVerification(
+                        context = appContext,
+                        hotfixId = check.hotfixId,
+                        targetTag = check.latestTag,
+                        verifyProbe = check.verifyProbe
+                    )
+                }
 
                 val (_, installMessage) = adbManager.downloadAndInstallSelfUpdate(
                     downloadUrl = check.downloadUrl,
@@ -2379,6 +2878,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val cleanConfirm = trimmed.lowercase().replace(Regex("[^а-яёa-z0-9\\s]"), "").trim()
         if (tryHandleCardVoiceCommand(trimmed, cleanConfirm)) {
+            return
+        }
+        if (tryHandleStage2VoiceOrDoctor(trimmed)) {
             return
         }
         if (tryHandleExtendedTvVoiceCommand(trimmed, cleanConfirm)) {
@@ -2718,6 +3220,308 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ==================== РАСШИРЕННЫЕ ГОЛОСОВЫЕ КОМАНДЫ УПРАВЛЕНИЯ ТВ И EPG ====================
 
+    private fun setUiThemeStyle(style: com.example.smarttvtuner.ui.theme.UiThemeStyle) {
+        com.example.smarttvtuner.ui.theme.UiThemeStore.save(appContext, style)
+        com.example.smarttvtuner.ui.theme.GlassColors.applyStyle(style)
+        _uiState.update { it.copy(uiThemeStyle = style) }
+        showToast(style.fullLabel)
+    }
+
+    /**
+     * Этап S2: единый локальный роутер голосового пульта (0 мс) + ИИ-Доктор самолечения.
+     */
+    private fun tryHandleStage2VoiceOrDoctor(rawQuery: String): Boolean {
+        val action = com.example.smarttvtuner.VoiceCommandAndDoctorRouter.matchLocalAction(rawQuery) ?: return false
+
+        fun replyAndSpeak(reply: String, dismissAfter: Boolean = false) {
+            appendAiDialogTurn(rawQuery, "ИИ-пульт", reply)
+            _uiState.update {
+                it.copy(
+                    aiHistory = renderAiDialog(),
+                    aiSuggestions = emptyList(),
+                    isListening = false
+                )
+            }
+            aiManager.speak(reply) {
+                if (dismissAfter) {
+                    viewModelScope.launch(Dispatchers.Main) { dismissOverlay() }
+                }
+            }
+        }
+
+        when (action) {
+            is com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.AdjustVolume -> {
+                val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                if (audio == null) {
+                    replyAndSpeak("Не удалось получить доступ к системной громкости.")
+                    return true
+                }
+                when (action.direction) {
+                    com.example.smarttvtuner.VoiceCommandAndDoctorRouter.VolumeDirection.UP -> {
+                        audio.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_RAISE,
+                            android.media.AudioManager.FLAG_SHOW_UI
+                        )
+                        replyAndSpeak("Сделала громче.", dismissAfter = true)
+                    }
+                    com.example.smarttvtuner.VoiceCommandAndDoctorRouter.VolumeDirection.DOWN -> {
+                        audio.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_LOWER,
+                            android.media.AudioManager.FLAG_SHOW_UI
+                        )
+                        replyAndSpeak("Сделала тише.", dismissAfter = true)
+                    }
+                    com.example.smarttvtuner.VoiceCommandAndDoctorRouter.VolumeDirection.MUTE -> {
+                        audio.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_MUTE,
+                            android.media.AudioManager.FLAG_SHOW_UI
+                        )
+                        replyAndSpeak("Звук выключен.", dismissAfter = true)
+                    }
+                    com.example.smarttvtuner.VoiceCommandAndDoctorRouter.VolumeDirection.UNMUTE -> {
+                        audio.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_UNMUTE,
+                            android.media.AudioManager.FLAG_SHOW_UI
+                        )
+                        replyAndSpeak("Звук включён.", dismissAfter = true)
+                    }
+                }
+                return true
+            }
+
+            is com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.OpenIptvCategory -> {
+                replyAndSpeak("Открываю IPTV: ${action.labelRu}.", dismissAfter = false)
+                openIptvPlayer(initialCategoryId = action.categoryId)
+                return true
+            }
+
+            is com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.SwitchTheme -> {
+                setUiThemeStyle(action.style)
+                replyAndSpeak("Включила тему: ${action.style.shortLabel}.", dismissAfter = true)
+                return true
+            }
+
+            com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.CycleTheme -> {
+                cycleUiThemeStyle()
+                replyAndSpeak("Переключила тему на ${_uiState.value.uiThemeStyle.shortLabel}.", dismissAfter = true)
+                return true
+            }
+
+            com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.CleanMemoryAndCaches -> {
+                _uiState.update {
+                    it.copy(aiHistory = renderAiDialog("🗣️ Вы: «$rawQuery»\n⏳ Очищаю память и неиспользуемые кэши..."), isListening = false)
+                }
+                viewModelScope.launch {
+                    trimCachesViaAdb()
+                    val (purged, freedBytes) = com.example.smarttvtuner.FeatureModuleManager.runIdleAutoPurgeIfDue(appContext)
+                    val extra = if (purged > 0 && freedBytes > 0L) {
+                        " Дополнительно освобождено ${freedBytes / 1024} КБ кэша модулей."
+                    } else ""
+                    replyAndSpeak("Память и временные кэши очищены.$extra", dismissAfter = false)
+                }
+                return true
+            }
+
+            com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.RunSelfTest -> {
+                _uiState.update {
+                    it.copy(aiHistory = renderAiDialog("🗣️ Вы: «$rawQuery»\n⏳ Проверяю подсистемы ТВ..."), isListening = false)
+                }
+                viewModelScope.launch {
+                    val passport = com.example.smarttvtuner.SelfTestEngine.runSelfTest(
+                        context = appContext,
+                        trigger = "voice",
+                        force = true
+                    )
+                    _uiState.update { it.copy(selfTestSummary = passport.summaryBadge) }
+                    replyAndSpeak("Самопроверка завершена: ${passport.summaryBadge}.", dismissAfter = false)
+                }
+                return true
+            }
+
+            com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.BootstrapCoreStack -> {
+                replyAndSpeak("Запускаю автонастройку базы: IPTV, Lampa, TorrServe и SmartTube.", dismissAfter = true)
+                bootstrapCoreStackAll()
+                return true
+            }
+
+            is com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.InstallCoreApp -> {
+                val item = buildAggregatorCatalog().firstOrNull { it.id == action.appId }
+                if (item != null) {
+                    if (item.isInstalled) {
+                        replyAndSpeak("${action.titleRu} уже установлен — открываю.", dismissAfter = false)
+                    } else {
+                        replyAndSpeak("Начинаю установку ${action.titleRu}.", dismissAfter = true)
+                    }
+                    installAggregator(item)
+                } else {
+                    replyAndSpeak("Открываю каталог приложений.")
+                    openAggregatorCatalog()
+                }
+                return true
+            }
+
+            com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.SmartTubeGoogleSignInHelper -> {
+                val stPkg = com.example.smarttvtuner.CoreStackBootstrapManager.SMARTTUBE_PACKAGES.firstOrNull { pkg ->
+                    runCatching { appContext.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+                }
+                if (stPkg == null) {
+                    replyAndSpeak("SmartTube ещё не установлен. Сначала скажите «Установи SmartTube».")
+                    return true
+                }
+                val launchIntent = appContext.packageManager.getLeanbackLaunchIntentForPackage(stPkg)
+                    ?: appContext.packageManager.getLaunchIntentForPackage(stPkg)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { appContext.startActivity(launchIntent) }
+                    showToast("В SmartTube: Настройки → Аккаунты → Добавить → введите код на google.com/device")
+                    replyAndSpeak(
+                        "Открываю SmartTube. Перейдите в «Аккаунты → Добавить» и подтвердите код на телефоне через google.com/device — пароль на пульте вводить не нужно.",
+                        dismissAfter = true
+                    )
+                } else {
+                    replyAndSpeak("Не удалось открыть SmartTube.")
+                }
+                return true
+            }
+
+            is com.example.smarttvtuner.VoiceCommandAndDoctorRouter.LocalVoiceAction.RunDoctorHeal -> {
+                runDoctorSelfHeal(rawQuery, action.symptom)
+                return true
+            }
+        }
+    }
+
+    private fun runDoctorSelfHeal(
+        rawQuery: String,
+        symptom: com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom
+    ) {
+        _uiState.update {
+            it.copy(
+                aiHistory = renderAiDialog("🗣️ Вы: «$rawQuery»\n🩺 ИИ-Доктор проверяет: ${symptom.titleRu}..."),
+                aiSuggestions = emptyList(),
+                isListening = false
+            )
+        }
+        viewModelScope.launch {
+            val steps = mutableListOf<String>()
+            var escalatedToCloud = false
+
+            when (symptom) {
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.TORRSERVE_DOWN -> {
+                    val (ok, msg) = com.example.smarttvtuner.CoreStackBootstrapManager.tuneTorrServeForDevice(
+                        context = appContext,
+                        adbManager = adbManager,
+                        force = true
+                    )
+                    steps.add(msg)
+                    if (!ok) {
+                        escalatedToCloud = true
+                        submitUserBugReport(description = rawQuery, symptomTag = symptom.symptomTag)
+                    }
+                }
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.LAMPA_ISSUE -> {
+                    val (_, tsMsg) = com.example.smarttvtuner.CoreStackBootstrapManager.tuneTorrServeForDevice(
+                        context = appContext,
+                        adbManager = adbManager,
+                        force = true
+                    )
+                    val (_, lampaMsg) = adbManager.syncLampaPresetFromGithub(
+                        autoRestoreInLampa = false,
+                        force = true
+                    )
+                    steps.add(tsMsg)
+                    steps.add(lampaMsg)
+                }
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.NO_SOUND -> {
+                    val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                    if (audio != null) {
+                        audio.adjustStreamVolume(
+                            android.media.AudioManager.STREAM_MUSIC,
+                            android.media.AudioManager.ADJUST_UNMUTE,
+                            android.media.AudioManager.FLAG_SHOW_UI
+                        )
+                        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val cur = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                        if (cur < (max * 0.25f).toInt().coerceAtLeast(1)) {
+                            audio.setStreamVolume(
+                                android.media.AudioManager.STREAM_MUSIC,
+                                (max * 0.35f).toInt().coerceAtLeast(1),
+                                android.media.AudioManager.FLAG_SHOW_UI
+                            )
+                        }
+                        steps.add("✓ Звук размучен и поднят до комфортного уровня.")
+                    } else {
+                        steps.add("Не удалось проверить системный звук.")
+                        escalatedToCloud = true
+                    }
+                }
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.WIFI_ISSUE -> {
+                    val net = QuickConnectivityHelper.queryStatus(appContext)
+                    _uiState.update { it.copy(connectivityStatus = net) }
+                    if (net.isOnline) {
+                        steps.add("✓ Интернет работает (${net.networkLabel}).")
+                    } else {
+                        steps.add("Сеть не подключена — открываю настройки Wi-Fi.")
+                        escalatedToCloud = true
+                        submitUserBugReport(description = rawQuery, symptomTag = symptom.symptomTag)
+                        openWifiSettings()
+                    }
+                }
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.SLOW_MEMORY -> {
+                    trimCachesViaAdb()
+                    val (purged, freed) = com.example.smarttvtuner.FeatureModuleManager.runIdleAutoPurgeIfDue(appContext)
+                    steps.add("✓ Кэш приложений очищен.")
+                    if (purged > 0 && freed > 0L) {
+                        steps.add("✓ Удалены старые кэши модулей (${freed / 1024} КБ).")
+                    }
+                    val status = com.example.smarttvtuner.CoreStackBootstrapManager.inspectStatus(appContext)
+                    if (status.torrServeInstalled) {
+                        val (_, tsMsg) = com.example.smarttvtuner.CoreStackBootstrapManager.tuneTorrServeForDevice(
+                            context = appContext,
+                            adbManager = adbManager,
+                            force = false
+                        )
+                        steps.add(tsMsg)
+                    }
+                }
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.VOICE_CHECK,
+                com.example.smarttvtuner.VoiceCommandAndDoctorRouter.DoctorSymptom.GENERAL_CHECK -> {
+                    val passport = com.example.smarttvtuner.SelfTestEngine.runSelfTest(
+                        context = appContext,
+                        trigger = "doctor",
+                        force = true
+                    )
+                    _uiState.update { it.copy(selfTestSummary = passport.summaryBadge) }
+                    steps.add("Диагностика: ${passport.summaryBadge}.")
+                    if (passport.shouldReportAnomaly) {
+                        escalatedToCloud = true
+                        submitUserBugReport(description = rawQuery, symptomTag = symptom.symptomTag)
+                    }
+                }
+            }
+
+            val tail = if (escalatedToCloud) {
+                " Если проблема осталась — отчёт уже отправлен облачному ИИ-агенту."
+            } else {
+                " Проверьте работу сейчас."
+            }
+            val reply = "ИИ-Доктор (${symptom.titleRu}): ${steps.joinToString(" ")}$tail"
+            appendAiDialogTurn(rawQuery, "ИИ-Доктор", reply)
+            _uiState.update {
+                it.copy(
+                    aiHistory = renderAiDialog(),
+                    aiSuggestions = emptyList(),
+                    isListening = false
+                )
+            }
+            aiManager.speak(reply)
+        }
+    }
+
     private fun tryHandleExtendedTvVoiceCommand(rawQuery: String, cleanQuery: String): Boolean {
         fun replyAndSpeak(reply: String, dismissAfter: Boolean = false) {
             appendAiDialogTurn(rawQuery, "SmartTV", reply)
@@ -2977,7 +3781,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             ShelfType.HISTORY -> "История просмотров" to updated.showHistoryShelf
             ShelfType.CONTINUE_WATCHING -> "Продолжить просмотр" to updated.showContinueWatchingShelf
             ShelfType.MEDIA -> "Медиа и кинотеатры" to updated.showMediaShelf
-            else -> "" to true
         }
         showToast(if (enabled) "Полка «$title» включена" else "Полка «$title» скрыта")
     }
@@ -3377,11 +4180,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ==================== ВСТРОЕННЫЙ IPTV-ПЛЕЕР С АВТООБНОВЛЯЕМЫМИ СПИСКАМИ ====================
 
-    fun openIptvPlayer(initialChannelQuery: String? = null) {
+    fun openIptvPlayer(initialChannelQuery: String? = null, initialCategoryId: String? = null) {
         onUserInteraction()
+        com.example.smarttvtuner.FeatureModuleManager.markModuleUsed(appContext, com.example.smarttvtuner.FeatureModuleId.AI_ASSISTANT)
         aiManager.stopSpeaking()
         val categories = iptvManager.getCategories()
-        val savedCat = iptvManager.getLastCategoryId().let { saved ->
+        com.example.smarttvtuner.FeatureModuleManager.markModuleUsed(appContext, com.example.smarttvtuner.FeatureModuleId.IPTV)
+        val requestedCat = initialCategoryId?.takeIf { id -> categories.any { it.id == id } }
+        val savedCat = requestedCat ?: iptvManager.getLastCategoryId().let { saved ->
             if (categories.any { it.id == saved }) saved else IptvManager.DEFAULT_CATEGORY_ID
         }
         val lastWatched = iptvManager.getLastWatchedChannel()
@@ -3400,12 +4206,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        viewModelScope.launch {
+        iptvLoadJob?.cancel()
+        iptvLoadJob = viewModelScope.launch {
             if (!initialChannelQuery.isNullOrBlank()) {
                 val matched = iptvManager.findChannelByQuery(initialChannelQuery)
+                if (_uiState.value.activeOverlay !is ActiveOverlay.IptvPlayer) return@launch
                 if (matched != null) {
                     val catId = matched.categoryId
                     val (channels, err) = iptvManager.loadChannelsForCategory(catId, forceRefresh = false)
+                    if (_uiState.value.activeOverlay !is ActiveOverlay.IptvPlayer) return@launch
                     iptvManager.saveLastCategoryId(catId)
                     iptvManager.saveLastWatchedChannel(matched)
                     _uiState.update {
@@ -3426,6 +4235,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
 
             val (channels, err) = iptvManager.loadChannelsForCategory(savedCat, forceRefresh = false)
+            if (_uiState.value.activeOverlay !is ActiveOverlay.IptvPlayer) return@launch
             val targetChannel = lastWatched?.takeIf { lw -> channels.any { it.id == lw.id } }
                 ?: channels.firstOrNull()
             if (targetChannel != null) {
@@ -3459,7 +4269,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectIptvCategory(categoryId: String, forceRefresh: Boolean = false) {
+    fun selectIptvCategory(
+        categoryId: String,
+        forceRefresh: Boolean = false,
+        autoPlayFirst: Boolean = false
+    ) {
         onUserInteraction()
         iptvManager.saveLastCategoryId(categoryId)
         _uiState.update {
@@ -3469,11 +4283,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 iptvStatusMessage = null
             )
         }
-        viewModelScope.launch {
+        iptvLoadJob?.cancel()
+        iptvLoadJob = viewModelScope.launch {
             val (channels, err) = iptvManager.loadChannelsForCategory(categoryId, forceRefresh = forceRefresh)
+            if (_uiState.value.activeOverlay !is ActiveOverlay.IptvPlayer) return@launch
+            val autoChannel = if (autoPlayFirst) channels.firstOrNull() else null
+            if (autoChannel != null) {
+                iptvManager.saveLastWatchedChannel(autoChannel)
+            }
             _uiState.update {
                 it.copy(
                     iptvChannels = channels,
+                    iptvCurrentChannel = autoChannel ?: it.iptvCurrentChannel,
                     iptvIsLoading = false,
                     iptvStatusMessage = err
                 )
@@ -3483,6 +4304,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 showToast("✅ Список каналов обновлён (${channels.size})")
             }
         }
+    }
+
+    fun stepIptvCategory(delta: Int, autoPlayFirst: Boolean) {
+        onUserInteraction()
+        val state = _uiState.value
+        val cats = state.iptvCategories
+        if (cats.size <= 1) return
+        val nextIdx = com.example.smarttvtuner.IptvPlayerHelpers.stepCategoryIndex(
+            categoryIds = cats.map { it.id },
+            currentCategoryId = state.iptvSelectedCategoryId,
+            delta = delta,
+            skipFavoritesIfEmpty = autoPlayFirst,
+            favoritesEmpty = state.iptvFavoriteIds.isEmpty(),
+            favoritesCategoryId = IptvManager.CATEGORY_FAVORITES
+        ) ?: return
+        val nextCat = cats[nextIdx]
+        if (nextCat.id == state.iptvSelectedCategoryId) return
+        showToast("Жанр: ${nextCat.label}")
+        selectIptvCategory(nextCat.id, forceRefresh = false, autoPlayFirst = autoPlayFirst)
     }
 
     fun refreshCurrentIptvCategory() {

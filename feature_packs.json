@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-21T00:00:00Z",
+  "packs": [
+    {
+      "id": "lampa_cinema_preset",
+      "title": "Пресет Lampa (настроенные плагины)",
+      "description": "Готовый очищенный профиль Lampa, загружаемый только по запросу",
+      "kind": "lampa_preset",
+      "version": 1,
+      "size_kb": 24,
+      "download_url": "https://raw.githubusercontent.com/Wladawa/new-smart-tv/main/lampa_backup/lampa_preset.json"
+    },
+    {
+      "id": "extra_wallpapers_pack",
+      "title": "Доп. коллекция 4K-обоев",
+      "description": "Дополнительные пейзажи, космос и тёплые кино-фоны для рабочего стола",
+      "kind": "wallpaper_pack",
+      "version": 1,
+      "size_kb": 12,
+      "download_url": "https://raw.githubusercontent.com/Wladawa/new-smart-tv/main/feature_packs/extra_wallpapers_pack.json"
+    }
+  ]
+}

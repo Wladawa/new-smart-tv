@@ -90,6 +90,9 @@ data class DeviceQuirkRule(
 data class DeviceQuirkProfile(
     val activeQuirkIds: Set<String> = emptySet(),
     val katnissReleaseDelayMs: Long = 280L,
+    val bleRemotePostKatnissDelayMs: Long = 340L,
+    val retryZeroAudioBleMicOnce: Boolean = false,
+    val preferIntentSpeechForBleRemote: Boolean = false,
     val disableSetupWraithOnHomePin: Boolean = false,
     val forceStreamMusicVolumeAdjust: Boolean = false,
     val interceptBrandedGlobalKeyApps: Boolean = false,
@@ -108,6 +111,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_HYPEROS_TV_VOICE = "xiaomi_hyperos_tv_intent_speech"
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
+    const val QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY = "xiaomi_stick_4k_ble_mic_recovery"
     const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
     const val QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY = "tcl_gtv_iptv_audio_focus_recovery"
 
@@ -181,6 +185,14 @@ object DeviceQuirks {
             )
         ),
         DeviceQuirkRule(
+            id = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY,
+            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): пауза 850 мс после закрытия Katniss PTT для освобождения AtvRemote.BleRemoteDevice + автоперезапуск при 0-байтном открытии BLE-микрофона (F04)",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
+            )
+        ),
+        DeviceQuirkRule(
             id = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH,
             description = "Xiaomi TV Box S 2nd Gen (MiTV-AFKR0 / jaws) и Mi Box 3 (MIBOX3 / once): отключать FLAG_REQUEST_FILTER_KEY_EVENTS в AccessibilityService, чтобы аппаратные кнопки громкости и питания пульта Xiaomi RC проходили в систему напрямую",
             matchers = listOf(
@@ -208,6 +220,9 @@ object DeviceQuirks {
         return DeviceQuirkProfile(
             activeQuirkIds = active,
             katnissReleaseDelayMs = if (QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active) 380L else 280L,
+            bleRemotePostKatnissDelayMs = if (QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active) 480L else 340L,
+            retryZeroAudioBleMicOnce = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active,
+            preferIntentSpeechForBleRemote = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active,
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
@@ -219,7 +234,10 @@ object DeviceQuirks {
     }
 
     fun resolve(context: Context): DeviceQuirkProfile {
-        return resolve(DeviceIdentity.fromCurrentDevice(context))
+        val identity = DeviceIdentity.fromCurrentDevice(context)
+        val base = resolve(identity)
+        val remote = runCatching { RemoteQuirksManager.getCachedConfig(context) }.getOrNull()
+        return RemoteQuirksManager.applyOverrides(base, identity, remote)
     }
 
     fun isQuirkActive(context: Context, quirkId: String): Boolean {

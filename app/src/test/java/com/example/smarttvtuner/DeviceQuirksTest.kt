@@ -119,6 +119,21 @@ class DeviceQuirksTest {
     }
 
     @Test
+    fun miStick4kBleMicRecoveryQuirk_activatesOnlyOnXiaomiTvStick4k() {
+        val stick = DeviceQuirks.resolve(XIAOMI_TV_STICK_4K)
+        assertEquals(480L, stick.bleRemotePostKatnissDelayMs)
+        assertTrue(stick.retryZeroAudioBleMicOnce)
+        assertTrue(stick.preferIntentSpeechForBleRemote)
+
+        for (other in listOf(XIAOMI_MI_BOX_3, XIAOMI_MI_BOX_4, XIAOMI_MI_BOX_S_2ND, XIAOMI_TV_HYPEROS_14, GENERIC_HEALTHY_SONY)) {
+            val profile = DeviceQuirks.resolve(other)
+            assertEquals("bleRemotePostKatnissDelayMs must stay 340ms on ${other.model}", 340L, profile.bleRemotePostKatnissDelayMs)
+            assertFalse("retryZeroAudioBleMicOnce must be false on ${other.model}", profile.retryZeroAudioBleMicOnce)
+            assertFalse("preferIntentSpeechForBleRemote must be false on ${other.model}", profile.preferIntentSpeechForBleRemote)
+        }
+    }
+
+    @Test
     fun hyperOsTvPanelPowerAndVoiceQuirks_activateOnlyOnXiaomiHyperOsAndroid13Plus() {
         val mztu0 = DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14)
         assertTrue(mztu0.disableAutoPowerOffOnTvPanel)

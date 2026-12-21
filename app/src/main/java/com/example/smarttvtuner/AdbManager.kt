@@ -44,7 +44,10 @@ data class SelfUpdateCheckResult(
     val currentVersion: String,
     val latestTag: String,
     val downloadUrl: String?,
-    val releaseNotes: String = ""
+    val releaseNotes: String = "",
+    val isDeviceHotfix: Boolean = false,
+    val hotfixId: String = "",
+    val verifyProbe: String = ""
 )
 
 enum class LampaPresetOutcome {
@@ -284,6 +287,8 @@ class AdbManager(private val context: Context) {
      * Выдаёт разрешение REQUEST_INSTALL_PACKAGES через локальный ADB для New Smart и установленных
      * самообновляемых медиа-приложений (TorrServe, LAMPA, NUM, SmartTube), чтобы на Google TV /
      * Android TV 8–11 не зацикливался системный экран «Неизвестные источники».
+     * ВАЖНО: предварительно проверяем текущее состояние — безусловный `appops set REQUEST_INSTALL_PACKAGES allow`
+     * на Android 11 вызывает немедленное убийство процесса системой (`REQUEST_INSTALL_PACKAGES changed`).
      */
     suspend fun ensureKnownMediaAppsCanInstallViaAdb(force: Boolean = false) {
         if (!force && grantedMediaInstallOpsThisSession) return
@@ -292,10 +297,17 @@ class AdbManager(private val context: Context) {
         val probe = executeShell("echo adb_ok", timeoutMs = 4_000L)
         if (probe.isFailure || !probe.getOrDefault("").contains("adb_ok")) return
 
-        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+        val selfNeedsInstallOp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        if (selfNeedsInstallOp) {
+            executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+        }
         for (pkg in selfUpdatingMediaPackages) {
             if (isPackageInstalled(pkg)) {
-                executeShell("appops set $pkg REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+                val cur = executeShell("appops get $pkg REQUEST_INSTALL_PACKAGES", timeoutMs = 3_000L).getOrDefault("")
+                if (!cur.contains("allow", ignoreCase = true)) {
+                    executeShell("appops set $pkg REQUEST_INSTALL_PACKAGES allow", timeoutMs = 4_000L)
+                }
             }
         }
         grantedMediaInstallOpsThisSession = true
@@ -805,7 +817,9 @@ class AdbManager(private val context: Context) {
         // 3. Восстанавливаем системный движок распознавания голоса и права на микрофон + установку APK
         executeShell("settings put secure voice_recognition_service $katnissRecognizer")
         executeShell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
-        executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            executeShell("appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow")
+        }
         ensureKnownMediaAppsCanInstallViaAdb(force = true)
 
         // 3.5. На Android 13/14 (Google TV / Xiaomi L50MB-APEU) снимаем блокировку ограниченных настроек,
@@ -1096,6 +1110,41 @@ class AdbManager(private val context: Context) {
 
     suspend fun checkSelfUpdateFromGithub(): SelfUpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = getInstalledVersionName()
+
+        // 1. Сначала пробуем умный ota_manifest.json (каналы stable + точечные device_hotfixes для конкретной модели)
+        val manifest = runCatching { OtaManifestManager.fetchManifestSync(context) }.getOrNull()
+        if (manifest != null) {
+            val identity = DeviceIdentity.fromCurrentDevice(context)
+            val best = OtaManifestManager.resolveBestUpdate(
+                identity = identity,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = currentVersion,
+                manifest = manifest
+            )
+            if (best != null) {
+                return@withContext SelfUpdateCheckResult(
+                    reachable = true,
+                    hasUpdate = true,
+                    currentVersion = currentVersion,
+                    latestTag = best.tag,
+                    downloadUrl = best.apkUrl,
+                    releaseNotes = best.notes,
+                    isDeviceHotfix = best.isDeviceHotfix,
+                    hotfixId = best.hotfixId,
+                    verifyProbe = best.verifyProbe
+                )
+            }
+            val latestStableTag = manifest.stable?.tag?.ifBlank { "v$currentVersion" } ?: "v$currentVersion"
+            return@withContext SelfUpdateCheckResult(
+                reachable = true,
+                hasUpdate = false,
+                currentVersion = currentVersion,
+                latestTag = latestStableTag,
+                downloadUrl = manifest.stable?.apkUrl
+            )
+        }
+
+        // 2. Фоллбэк на классический GitHub Releases /latest, если ota_manifest.json ещё не опубликован
         try {
             val apiUrl = URL("https://api.github.com/repos/$SELF_UPDATE_GITHUB_REPO/releases/latest")
             val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
@@ -1418,10 +1467,12 @@ class AdbManager(private val context: Context) {
         } else {
             rawSettings
         }
+        // Гарантируем связку Lampa -> локальный TorrServe (http://127.0.0.1:8090), если поле пустое
+        val adaptedStorage = CoreStackBootstrapManager.ensureLampaStorageTorrServeUrl(rawStorage)
 
         val tmpDir = File(context.cacheDir, "lampa_preset").apply { mkdirs() }
         val localSettings = File(tmpDir, "settings.backup").apply { writeText(adaptedSettings, Charsets.UTF_8) }
-        val localStorage = File(tmpDir, "storage.backup").apply { writeText(rawStorage, Charsets.UTF_8) }
+        val localStorage = File(tmpDir, "storage.backup").apply { writeText(adaptedStorage, Charsets.UTF_8) }
 
         var savedOnDevice = false
         var adbReady = false
@@ -1450,7 +1501,7 @@ class AdbManager(private val context: Context) {
 
         if (!savedOnDevice) {
             val ok1 = writeLampaBackupViaMediaStoreOrDirect("settings.backup", adaptedSettings)
-            val ok2 = writeLampaBackupViaMediaStoreOrDirect("storage.backup", rawStorage)
+            val ok2 = writeLampaBackupViaMediaStoreOrDirect("storage.backup", adaptedStorage)
             savedOnDevice = ok1 && ok2
         }
 

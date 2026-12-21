@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "updated_utc": "2026-12-20T21:45:00Z",
+  "overrides": [
+    {
+      "id": "wifi_probe_xiaomi_tv_and_mibox3",
+      "matchers": [
+        { "manufacturerContains": "Xiaomi", "modelContains": "MIBOX3", "maxApi": 29 },
+        { "manufacturerContains": "Xiaomi", "deviceExact": "once", "maxApi": 29 },
+        { "manufacturerContains": "Xiaomi", "modelContains": "MiTV-MZ", "minApi": 33 },
+        { "manufacturerContains": "Xiaomi", "modelContains": "L50M", "minApi": 33 },
+        { "manufacturerContains": "Xiaomi", "modelContains": "L43M", "minApi": 33 },
+        { "manufacturerContains": "Xiaomi", "modelContains": "L55M", "minApi": 33 }
+      ],
+      "probes": {
+        "wifi_startup": true,
+        "voice_onboarding": true
+      }
+    },
+    {
+      "id": "disable_wifi_probe_healthy_stick4k",
+      "matchers": [
+        { "manufacturerContains": "Xiaomi", "modelContains": "MiTV-AYFR", "maxApi": 31 },
+        { "manufacturerContains": "Xiaomi", "deviceExact": "soul", "maxApi": 31 }
+      ],
+      "probes": {
+        "wifi_startup": false
+      }
+    }
+  ]
+}

@@ -43,7 +43,49 @@ class IptvManager(private val context: Context) {
     }
 
     init {
+        purgeLegacyRussianData()
         loadFavoritesFromPrefs()
+    }
+
+    /**
+     * Удаляет устаревший кеш и сохранённые ссылки российских каналов после обновления.
+     */
+    private fun purgeLegacyRussianData() {
+        runCatching {
+            val rusFile = File(cacheDir, "rus.m3u")
+            if (rusFile.exists()) rusFile.delete()
+        }
+        val lastCat = prefs.getString(KEY_LAST_CATEGORY_ID, DEFAULT_CATEGORY_ID)
+        if (lastCat.equals("rus", ignoreCase = true) || lastCat.equals("ru", ignoreCase = true)) {
+            prefs.edit().putString(KEY_LAST_CATEGORY_ID, DEFAULT_CATEGORY_ID).apply()
+        }
+        val lastRaw = prefs.getString(KEY_LAST_CHANNEL_JSON, null)
+        if (!lastRaw.isNullOrBlank()) {
+            val ch = runCatching { channelFromJson(JSONObject(lastRaw)) }.getOrNull()
+            if (ch != null && IptvPlayerHelpers.isRussianChannel(ch.name, ch.streamUrl, ch.group, ch.tvgId, ch.categoryId)) {
+                prefs.edit().remove(KEY_LAST_CHANNEL_JSON).apply()
+            }
+        }
+    }
+
+    /**
+     * Полностью освобождает дисковый и оперативный кеш IPTV (вызывается из Центра модулей и автоочистки памяти).
+     */
+    fun clearCaches(): Long {
+        synchronized(lock) {
+            memoryCache.clear()
+            categoryEpgUrlCache.clear()
+        }
+        var freed = 0L
+        runCatching {
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    freed += file.length()
+                    file.delete()
+                }
+            }
+        }
+        return freed
     }
 
     fun getCustomPlaylistUrl(): String {
@@ -62,7 +104,12 @@ class IptvManager(private val context: Context) {
     }
 
     fun getLastCategoryId(): String {
-        return prefs.getString(KEY_LAST_CATEGORY_ID, DEFAULT_CATEGORY_ID) ?: DEFAULT_CATEGORY_ID
+        val saved = prefs.getString(KEY_LAST_CATEGORY_ID, DEFAULT_CATEGORY_ID) ?: DEFAULT_CATEGORY_ID
+        return if (saved.equals("rus", ignoreCase = true) || saved.equals("ru", ignoreCase = true)) {
+            DEFAULT_CATEGORY_ID
+        } else {
+            saved
+        }
     }
 
     fun saveLastCategoryId(categoryId: String) {
@@ -76,11 +123,6 @@ class IptvManager(private val context: Context) {
                 id = "ua",
                 label = "🇺🇦 Украина",
                 url = "https://iptv-org.github.io/iptv/countries/ua.m3u"
-            ),
-            IptvCategoryTab(
-                id = "rus",
-                label = "🌍 Русские",
-                url = "https://iptv-org.github.io/iptv/languages/rus.m3u"
             ),
             IptvCategoryTab(
                 id = "movies",
@@ -275,12 +317,12 @@ class IptvManager(private val context: Context) {
             add(CATEGORY_FAVORITES)
             if (getCustomPlaylistUrl().isNotBlank()) add(CATEGORY_CUSTOM)
             add("ua")
-            add("rus")
             add("movies")
             add("news")
             add("sports")
             add("music")
             add("kids")
+            add("doc")
         }
 
         var bestMatch: IptvChannel? = null
@@ -378,10 +420,17 @@ class IptvManager(private val context: Context) {
                     val isUnsupportedWeb = lowerUrl.contains("youtube.com/watch") ||
                         lowerUrl.contains("youtu.be/") ||
                         lowerUrl.contains("twitch.tv/")
-                    if (!isUnsupportedWeb && seenUrls.add(streamUrl)) {
-                        val safeName = pendingName.ifBlank {
-                            streamUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Канал ${channels.size + 1}" }
-                        }
+                    val safeName = pendingName.ifBlank {
+                        streamUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Канал ${channels.size + 1}" }
+                    }
+                    val isBlockedRussian = IptvPlayerHelpers.isRussianChannel(
+                        name = safeName,
+                        streamUrl = streamUrl,
+                        group = pendingGroup,
+                        tvgId = pendingTvgId,
+                        categoryId = categoryId
+                    )
+                    if (!isUnsupportedWeb && !isBlockedRussian && seenUrls.add(streamUrl)) {
                         val id = "${categoryId}_${streamUrl.hashCode().toUInt()}"
                         channels.add(
                             IptvChannel(
@@ -473,11 +522,19 @@ class IptvManager(private val context: Context) {
         val raw = prefs.getString(KEY_FAVORITES_JSON, null) ?: return
         try {
             val arr = JSONArray(raw)
+            var removedAny = false
             synchronized(lock) {
                 favoriteChannels.clear()
                 for (i in 0 until arr.length()) {
                     val ch = channelFromJson(arr.optJSONObject(i) ?: continue) ?: continue
+                    if (IptvPlayerHelpers.isRussianChannel(ch.name, ch.streamUrl, ch.group, ch.tvgId, ch.categoryId)) {
+                        removedAny = true
+                        continue
+                    }
                     favoriteChannels[ch.id] = ch
+                }
+                if (removedAny) {
+                    saveFavoritesToPrefsLocked()
                 }
             }
         } catch (_: Exception) {

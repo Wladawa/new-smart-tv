@@ -31,6 +31,9 @@ class VoiceButtonService : AccessibilityService() {
         private var directSpeechActive: Boolean = false
 
         @Volatile
+        private var intentSpeechFallbackActive: Boolean = false
+
+        @Volatile
         private var mainActivityResumed: Boolean = false
 
         @Volatile
@@ -55,15 +58,29 @@ class VoiceButtonService : AccessibilityService() {
             katnissSpeechBypassUntilElapsedMs = SystemClock.elapsedRealtime() + durationMs
         }
 
+        /**
+         * Отмечает намеренный запуск системного ACTION_RECOGNIZE_SPEECH (только для HyperOS TV квирка
+         * или при отсутствии RECORD_AUDIO). Только в этом режиме окну Katniss разрешено оставаться на экране.
+         */
+        fun setIntentSpeechActive(active: Boolean) {
+            intentSpeechFallbackActive = active
+            val now = SystemClock.elapsedRealtime()
+            katnissSpeechBypassUntilElapsedMs = if (active) {
+                maxOf(katnissSpeechBypassUntilElapsedMs, now + 25_000L)
+            } else {
+                0L
+            }
+        }
+
+        /**
+         * Отмечает работу встроенного SpeechRecognizer внутри New Smart.
+         * Прямой SpeechRecognizer работает через фоновый сервис и НЕ требует окна Google Assistant:
+         * поэтому bypass для окна Katniss НЕ выставляем (иначе при повторном запросе проскакивает Google Assistant!).
+         */
         fun setDirectSpeechActive(active: Boolean) {
             directSpeechActive = active
-            val now = SystemClock.elapsedRealtime()
-            if (active) {
-                katnissSpeechBypassUntilElapsedMs = maxOf(katnissSpeechBypassUntilElapsedMs, now + 20_000L)
-            } else {
-                // Короткая защита 700 мс от «хвостового» события закрытия KatnissRecognitionService,
-                // чтобы следующее нажатие микрофона сработало мгновенно без нажатия «Домой».
-                katnissSpeechBypassUntilElapsedMs = now + 700L
+            if (!active && !intentSpeechFallbackActive) {
+                katnissSpeechBypassUntilElapsedMs = 0L
             }
         }
 
@@ -206,6 +223,7 @@ class VoiceButtonService : AccessibilityService() {
     private var homeRedirectBurstCount: Int = 0
     private var homeRedirectBurstStartMs: Long = 0L
     private var lastVoiceRedirectElapsedMs: Long = 0L
+    private var lastKatnissDismissElapsedMs: Long = 0L
     private var lastRemoteActionElapsedMs: Long = 0L
     private var serviceConnectedElapsedMs: Long = 0L
     private var lastSettingsWindowElapsedMs: Long = 0L
@@ -407,18 +425,31 @@ class VoiceButtonService : AccessibilityService() {
             if (now - serviceConnectedElapsedMs < 3_500L) return
 
             // Перехват всплывающего Google Assistant (Katniss) при нажатии кнопки микрофона на пульте
-            // (на Android TV 9/14 PhoneWindowManager открывает Katniss ДО onKeyEvent).
+            // (на Android TV 9/14 PhoneWindowManager / BLE-пульт может открыть Katniss ДО или ПАРАЛЛЕЛЬНО с onKeyEvent,
+            // особенно на повторном голосовом запросе, когда Katniss уже прогрет в ОЗУ!).
             if (pkg in ASSISTANT_HIJACK_PACKAGES) {
-                // КРИТИЧНО: никогда не шлём GLOBAL_ACTION_BACK, пока работает наш собственный SpeechRecognizer
-                // (иначе закроем свой же ИИ-диалог на Android 14 / HyperOS!).
-                if (directSpeechActive || now < katnissSpeechBypassUntilElapsedMs) return
+                val eventCls = event.className?.toString().orEmpty()
+                // Пропускаем VoiceInputActivity (ACTION_RECOGNIZE_SPEECH, запущенный самим New Smart для возврата текста).
+                // А системный Google Assistant (VoicePlate / hyw) всегда перехватываем и закрываем!
+                if (intentSpeechFallbackActive ||
+                    now < katnissSpeechBypassUntilElapsedMs ||
+                    eventCls.contains("VoiceInputActivity", ignoreCase = true)
+                ) return
                 if (now - lastSettingsWindowElapsedMs < 1_500L) return
-                if (now - lastVoiceRedirectElapsedMs < 1_100L) return
-                lastVoiceRedirectElapsedMs = now
-                // Мгновенно закрываем полосу Google Assistant, чтобы освободить Bluetooth-микрофон пульта,
-                // и через 340 мс запускаем голосовой помощник New Smart.
+                if (now - lastKatnissDismissElapsedMs < 450L) return
+                lastKatnissDismissElapsedMs = now
+                if (directSpeechActive) {
+                    SelfTestEngine.recordKatnissHijackDuringVoice(pkg = pkg, duringDirectSpeech = true)
+                }
+                // Всегда мгновенно закрываем нежелательную полосу Google Assistant.
                 runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
-                launchNewSmartVoiceAssistant(delayMs = 340L)
+                // Если onKeyEvent НЕ запускал наш голосовой ввод в последние 950 мс — запускаем New Smart Voice
+                // с учётом device-specific паузы освобождения BLE-пульта (850 мс на Mi Stick 4K, 340 мс по умолчанию).
+                if (now - lastVoiceRedirectElapsedMs >= 950L) {
+                    lastVoiceRedirectElapsedMs = now
+                    val postDismissDelay = DeviceQuirks.resolve(this).bleRemotePostKatnissDelayMs
+                    launchNewSmartVoiceAssistant(delayMs = postDismissDelay)
+                }
                 return
             }
 

@@ -1,8 +1,6 @@
 package com.example.smarttvtuner.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,9 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,10 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.example.smarttvtuner.model.DefaultLauncherState
 import com.example.smarttvtuner.ui.theme.GlassColors
@@ -58,7 +52,6 @@ fun DefaultLauncherSetupOverlay(
         runCatching { firstFocus.requestFocus() }
     }
 
-    val panelShape = RoundedCornerShape(18.dp)
     val isActive = launcherState.isEffectivelyActive
 
     data class SetupOption(
@@ -66,6 +59,9 @@ fun DefaultLauncherSetupOverlay(
         val title: String,
         val subtitle: String,
         val accent: Boolean = false,
+        val iconKey: String = "home",
+        val isSelected: Boolean = false,
+        val trailingText: String? = null,
         val onClick: () -> Unit
     )
 
@@ -76,12 +72,14 @@ fun DefaultLauncherSetupOverlay(
                 SetupOption(
                     id = "accessibility",
                     title = if (launcherState.isAccessibilityServiceEnabled) {
-                        "✓ Главный экран ${launcherState.osDisplayName} (Спец. возможности включены)"
+                        "Главный экран ${launcherState.osDisplayName} (Спец. возможности включены)"
                     } else {
-                        "⭐ Включить New Smart главным экраном (1 шаг)"
+                        "Включить New Smart главным экраном (1 шаг)"
                     },
                     subtitle = "Откроются «Специальные возможности» → выберите «New Smart» → Вкл. Кнопка «Домой» и запуск ТВ сразу откроют New Smart.",
                     accent = !launcherState.isAccessibilityServiceEnabled,
+                    iconKey = "home",
+                    isSelected = launcherState.isAccessibilityServiceEnabled,
                     onClick = onOpenAccessibilitySettings
                 )
             )
@@ -90,8 +88,9 @@ fun DefaultLauncherSetupOverlay(
                 add(
                     SetupOption(
                         id = "restricted_settings",
-                        title = "🔓 Если тумблер сразу выключается: О приложении New Smart",
+                        title = "Если тумблер сразу выключается: О приложении New Smart",
                         subtitle = "На Android 13/14 откройте здесь внизу «Разрешить ограниченные настройки», затем включите Спец. возможности.",
+                        iconKey = "guide",
                         onClick = onOpenRestrictedSettingsHelp
                     )
                 )
@@ -102,9 +101,10 @@ fun DefaultLauncherSetupOverlay(
                 add(
                     SetupOption(
                         id = "role_home",
-                        title = "🏠 Сделать главным экраном (${launcherState.osDisplayName})",
+                        title = "Сделать главным экраном (${launcherState.osDisplayName})",
                         subtitle = "Открывает стандартный выбор главного экрана — выберите «New Smart» → «Всегда».",
                         accent = true,
+                        iconKey = "home",
                         onClick = onRequestSystemHomeRole
                     )
                 )
@@ -113,9 +113,10 @@ fun DefaultLauncherSetupOverlay(
                 add(
                     SetupOption(
                         id = "accessibility",
-                        title = "⭐ Перехват кнопки «Домой» (Спец. возможности)",
+                        title = "Перехват кнопки «Домой» (Спец. возможности)",
                         subtitle = "Надёжный перехват «Домой» и автозапуск New Smart без отладки по USB.",
                         accent = !launcherState.supportsStandardHomePicker,
+                        iconKey = "remote",
                         onClick = onOpenAccessibilitySettings
                     )
                 )
@@ -123,8 +124,9 @@ fun DefaultLauncherSetupOverlay(
                     add(
                         SetupOption(
                             id = "restricted_settings",
-                            title = "🔓 Если тумблер сразу выключается: О приложении New Smart",
+                            title = "Если тумблер сразу выключается: О приложении New Smart",
                             subtitle = "На Android 13/14 разрешите ограниченные настройки перед включением службы.",
+                            iconKey = "guide",
                             onClick = onOpenRestrictedSettingsHelp
                         )
                     )
@@ -139,15 +141,16 @@ fun DefaultLauncherSetupOverlay(
                 SetupOption(
                     id = "adb",
                     title = when {
-                        launcherState.isApplyingAdb -> "⏳ Закрепляю системно..."
-                        isAndroid13Plus -> "⚡ Автонастройка главного экрана (Android 13/14)"
-                        else -> "⚡ Отключить штатную оболочку (${launcherState.currentHomeLabel})"
+                        launcherState.isApplyingAdb -> "Закрепляю системно..."
+                        isAndroid13Plus -> "Автонастройка главного экрана (Android 13/14)"
+                        else -> "Отключить штатную оболочку (${launcherState.currentHomeLabel})"
                     },
                     subtitle = if (isAndroid13Plus) {
                         "Разрешает ограниченные настройки (ACCESS_RESTRICTED_SETTINGS), включает службу и закрепляет New Smart."
                     } else {
                         "Программно назначает New Smart главным экраном и скрывает штатную оболочку."
                     },
+                    iconKey = "sliders",
                     onClick = onPinViaAdb
                 )
             )
@@ -157,12 +160,11 @@ fun DefaultLauncherSetupOverlay(
             add(
                 SetupOption(
                     id = "toggle_override",
-                    title = if (launcherState.isHomeOverrideEnabled) {
-                        "✓ Автоперехват «Домой» и автозапуск ТВ: ВКЛ"
-                    } else {
-                        "Автоперехват «Домой» и автозапуск ТВ: ВЫКЛ"
-                    },
+                    title = "Автоперехват «Домой» и автозапуск ТВ",
                     subtitle = "Автоматически возвращает на New Smart при включении ТВ и нажатии «Домой».",
+                    iconKey = "sliders",
+                    trailingText = if (launcherState.isHomeOverrideEnabled) "Вкл" else "Выкл",
+                    isSelected = launcherState.isHomeOverrideEnabled,
                     onClick = onToggleHomeOverride
                 )
             )
@@ -171,99 +173,72 @@ fun DefaultLauncherSetupOverlay(
         add(
             SetupOption(
                 id = "return_stock",
-                title = "↩ Вернуться в штатный ${launcherState.osDisplayName}",
+                title = "Вернуться в штатный ${launcherState.osDisplayName}",
                 subtitle = "Восстанавливает штатный домашний экран ТВ и отключает перехват кнопки «Домой».",
+                iconKey = "desktop",
                 onClick = onReturnToStockTv
             )
         )
     }
 
-    Column(
-        modifier = Modifier
-            .widthIn(min = 660.dp, max = 800.dp)
-            .clip(panelShape)
-            .background(GlassColors.OverlayBrush)
-            .border(1.dp, GlassColors.BorderSubtle, panelShape)
-            .padding(horizontal = 22.dp, vertical = 16.dp)
+    ModernSideDrawer(
+        title = "Сделать New Smart главным экраном",
+        subtitle = launcherState.deviceAutoProfileSubtitle.ifBlank {
+            "Система: ${launcherState.osDisplayName} · Отладка по USB не требуется"
+        },
+        widthDp = 520
     ) {
-        // Шапка окна
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "🏠 Сделать New Smart главным экраном",
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = launcherState.deviceAutoProfileSubtitle.ifBlank {
-                        "Система: ${launcherState.osDisplayName} · Отладка по USB не требуется"
-                    },
-                    color = GlassColors.AccentBlue,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isActive) Color(0x3810B981) else Color(0x38F59E0B))
-                    .border(
-                        1.dp,
-                        if (isActive) Color(0xFF34D399) else Color(0xFFFBBF24),
-                        RoundedCornerShape(10.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = if (isActive) "✓ ${launcherState.shortBadge}" else "⚠ ${launcherState.shortBadge}",
-                    color = if (isActive) Color(0xFFA7F3D0) else Color(0xFFFDE68A),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
         // Инфо-панель текущего статуса
         val infoShape = RoundedCornerShape(12.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(infoShape)
-                .background(Color(0x2B0F172A))
-                .border(1.dp, Color(0x3038BDF8), infoShape)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .background(Color(0x16FFFFFF))
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Системный Home: ${launcherState.currentHomeLabel}",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = "Статус",
+                    color = GlassColors.TextDim,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "• Служба «Спец. возможности»: ${if (launcherState.isAccessibilityServiceEnabled) "ВКЛ ✓" else "ВЫКЛ"}",
-                    color = if (launcherState.isAccessibilityServiceEnabled) Color(0xFF86EFAC) else Color(0xFFFDE68A),
+                    text = launcherState.shortBadge,
+                    color = if (isActive) GlassColors.SuccessMint else Color(0xFFFCD34D),
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Системный Home: ${launcherState.currentHomeLabel}",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Служба «Спец. возможности»: ${if (launcherState.isAccessibilityServiceEnabled) "включена" else "выключена"}",
+                color = if (launcherState.isAccessibilityServiceEnabled) GlassColors.SuccessMint else Color(0xFFFCD34D),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
             if (launcherState.statusReport.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = launcherState.statusReport,
-                    color = Color(0xFFBAE6FD),
+                    color = GlassColors.TextMuted,
                     fontSize = 12.5.sp,
                     lineHeight = 16.sp,
                     maxLines = 2,
@@ -272,14 +247,14 @@ fun DefaultLauncherSetupOverlay(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Список способов закрепления
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 264.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             itemsIndexed(
@@ -287,102 +262,28 @@ fun DefaultLauncherSetupOverlay(
                 key = { _, item -> item.id },
                 contentType = { _, _ -> "launcher_setup_option" }
             ) { index, opt ->
-                val shape = RoundedCornerShape(12.dp)
-                Surface(
+                GlassListOption(
+                    text = opt.title,
+                    subtitle = opt.subtitle,
+                    iconKey = opt.iconKey,
+                    trailingText = opt.trailingText,
+                    isSelected = opt.isSelected,
                     onClick = opt.onClick,
-                    shape = ClickableSurfaceDefaults.shape(shape),
-                    colors = ClickableSurfaceDefaults.colors(
-                        containerColor = if (opt.accent) Color(0x402563EB) else Color(0x22FFFFFF),
-                        focusedContainerColor = Color(0x781D4ED8),
-                        pressedContainerColor = Color(0x991D4ED8),
-                        contentColor = Color.White,
-                        focusedContentColor = Color.White
-                    ),
-                    border = ClickableSurfaceDefaults.border(
-                        border = Border(
-                            BorderStroke(
-                                width = if (opt.accent) 1.5.dp else 1.dp,
-                                color = if (opt.accent) GlassColors.AccentBlue else Color(0x2AFFFFFF)
-                            ),
-                            shape = shape
-                        ),
-                        focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-                    ),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 9.dp)
-                    ) {
-                        Text(
-                            text = opt.title,
-                            color = Color.White,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = opt.subtitle,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 12.sp,
-                            lineHeight = 15.5.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                    modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LauncherDialogNavButton(text = "◄ В НАСТРОЙКИ", onClick = onBackToSettings)
+            GlassActionButton(text = "Назад", onClick = onBackToSettings)
             Spacer(modifier = Modifier.weight(1f))
-            LauncherDialogNavButton(text = "ЗАКРЫТЬ", onClick = onDismiss)
+            GlassActionButton(text = "Закрыть", onClick = onDismiss)
         }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun LauncherDialogNavButton(
-    text: String,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        shape = ClickableSurfaceDefaults.shape(shape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = GlassColors.ButtonNormal,
-            focusedContainerColor = GlassColors.ButtonFocused,
-            pressedContainerColor = GlassColors.ButtonFocused,
-            contentColor = Color.White,
-            focusedContentColor = Color.White
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, GlassColors.BorderSubtle), shape = shape),
-            focusedBorder = Border(BorderStroke(2.dp, GlassColors.BorderFocused), shape = shape)
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-        )
     }
 }
