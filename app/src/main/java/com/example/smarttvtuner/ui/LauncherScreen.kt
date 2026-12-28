@@ -1006,7 +1006,7 @@ private fun DropdownWeatherChipTile(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .width(78.dp)
+            .width(88.dp)
             .onFocusChanged { tileFocused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(tileShape),
         colors = ClickableSurfaceDefaults.colors(

@@ -1577,6 +1577,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openMovieInSource(movie: MovieSearchResult, source: MovieAggregatorApp) {
         onUserInteraction()
+        lastDiscussedMovies = emptyList()
+        _uiState.update { it.copy(aiMovieResults = emptyList(), aiSuggestions = emptyList()) }
         dismissOverlay()
         if (source.packageName.contains("lampa", true) || source.packageName.contains("yourok.num", true)) {
             viewModelScope.launch(Dispatchers.IO) { adbManager.ensureTorrServeRunning() }
@@ -1933,6 +1935,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         onUserInteraction()
         com.example.smarttvtuner.FeatureModuleManager.markModuleUsed(appContext, com.example.smarttvtuner.FeatureModuleId.AI_ASSISTANT)
         aiManager.stopSpeaking()
+        val isFreshOpen = _uiState.value.activeOverlay !is ActiveOverlay.AiAssistant
+        if (isFreshOpen) {
+            lastDiscussedMovies = emptyList()
+        }
         val historyText = cardContext?.let {
             "Карточка «${it.item.label}»: скажите «в избранное», «убрать из избранного», «влево», «вправо» или «удалить»."
         } ?: renderAiDialog()
@@ -1945,8 +1951,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 cardVoiceContext = cardContext,
                 aiStatus = aiManager.getSummaryStatus(),
                 aiHistory = historyText,
-                aiSuggestions = if (cardContext != null) emptyList() else state.aiSuggestions,
-                aiMovieResults = if (cardContext != null) emptyList() else state.aiMovieResults,
+                aiSuggestions = if (cardContext != null || isFreshOpen) emptyList() else state.aiSuggestions,
+                aiMovieResults = if (cardContext != null || isFreshOpen) emptyList() else state.aiMovieResults,
                 isListening = false
             )
         }
@@ -2897,9 +2903,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
 
         // Голосовые команды для встроенного IPTV («включи тв», «иптв», «включи канал 1+1»)
+        // Если запрос выглядит как «открой канал <блогер>», сначала асинхронно проверяем наличие в IPTV-плейлисте,
+        // иначе отдаём в ИИ/YouTube/SmartTube.
         if (tryHandleIptvVoiceCommand(trimmed, cleanConfirm)) {
             return
         }
+
+        continueAiQueryAfterIptv(trimmed, cleanConfirm)
+    }
+
+    private fun continueAiQueryAfterIptv(trimmed: String, cleanConfirm: String) {
 
         val currentMovies = _uiState.value.aiMovieResults
         val candidateMovies = currentMovies.ifEmpty { lastDiscussedMovies }
@@ -2957,15 +2970,50 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
             val isQuestionAboutService = trimmed.endsWith("?") ||
                 listOf("сколько", "почему", "зачем", "что такое", "кто такой", "как работает").any { cleanConfirm.startsWith(it) }
-            val allowCinemaLaunchFromMemory = currentMovies.isNotEmpty() || (
-                !isQuestionAboutService && (
-                    cleanConfirm.split(" ").size <= 5 ||
-                        cleanConfirm.startsWith("в ") ||
-                        listOf("откр", "включ", "запуст", "смотр", "покаж").any { cleanConfirm.contains(it) }
-                    )
-                )
 
-            if (mentionedSource != null && allowCinemaLaunchFromMemory) {
+            // Проверяем, что пользователь действительно просит открыть текущий найденный фильм в указанном кинотеатре
+            // (например «в лампе», «открой второй в viewbox»), а не задал новый поисковый запрос («открой в ютубе сталика...»).
+            val isPureCinemaSelectionForCurrentMovie = if (mentionedSource != null) {
+                var leftover = cleanConfirm
+                val matchedMovieTitle = movieMatch?.title
+                    ?.lowercase()
+                    ?.replace(Regex("[^а-яёa-z0-9\\s]"), "")
+                    ?.trim()
+                if (!matchedMovieTitle.isNullOrBlank()) {
+                    leftover = leftover.replace(matchedMovieTitle, " ")
+                }
+                val sourceLbl = mentionedSource.label.lowercase().trim()
+                val sourcePkgTail = mentionedSource.packageName.substringAfterLast('.').lowercase()
+                val stripTokens = listOf(
+                    sourceLbl, sourcePkgTail,
+                    "лампа", "лампу", "лампе", "lampa",
+                    "вьюбокс", "вью бокс", "viewbox", "view box",
+                    "hd videobox", "videobox", "видеобокс", "хдбокс", "hdbox", "альфа", "alfa",
+                    "cloudstream", "клаудстрим", "lazymedia", "lazy media", "лейзимедиа", "лейзи медиа", "лейзи", "лэйзи", "лмд", "lmd",
+                    "мегого", "megogo", "туби", "tubi", "нум", "num",
+                    "смарттуб", "смарт туб", "smarttube", "видеотуб", "видеотюб", "videotube",
+                    "ютубе", "ютьюбе", "ютуб", "ютьюб", "youtube",
+                    "нетфликс", "netflix", "прайм", "prime video", "prime", "макс", "max", "hbo"
+                )
+                for (tok in stripTokens) {
+                    if (tok.isNotBlank()) leftover = leftover.replace(tok, " ")
+                }
+                val fillerWords = setOf(
+                    "в", "на", "через", "открой", "открыть", "включи", "включить", "запусти", "запустить",
+                    "покажи", "показать", "смотреть", "посмотреть", "поставь", "давай", "пожалуйста",
+                    "фильм", "сериал", "кино", "этот", "его", "ее", "её", "тут", "там",
+                    "первый", "первую", "первое", "второй", "вторую", "второе", "третий", "третью", "четвертый", "четвёртый",
+                    "1", "2", "3", "4", "один", "два", "три"
+                )
+                val remainingMeaningful = leftover.split(Regex("\\s+"))
+                    .map { it.trim() }
+                    .filter { it.length >= 2 && it !in fillerWords }
+                remainingMeaningful.isEmpty()
+            } else {
+                false
+            }
+
+            if (mentionedSource != null && !isQuestionAboutService && currentMovies.isNotEmpty() && isPureCinemaSelectionForCurrentMovie) {
                 val targetMovie = movieMatch ?: indexedMovie ?: candidateMovies.first()
                 appendAiDialogTurn(trimmed, "Поиск кино", "Открываю «${targetMovie.title}» в ${mentionedSource.label}.")
                 _uiState.update { it.copy(aiHistory = renderAiDialog()) }
@@ -4387,12 +4435,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun tryHandleIptvVoiceCommand(rawQuery: String, cleanQuery: String): Boolean {
-        val channelMatch = Regex("""(?:включи|открой|покажи|запусти)?\s*(?:телеканал|канал)\s+(.+)""")
+        val nonIptvPlatformHints = listOf(
+            "ютуб", "ютьюб", "youtube", "смарттуб", "смарт туб", "smarttube",
+            "рутуб", "rutube", "твич", "twitch", "тикток", "tiktok", "телеграм", "telegram"
+        )
+        if (nonIptvPlatformHints.any { cleanQuery.contains(it) }) {
+            return false
+        }
+
+        val channelMatch = Regex("""(?:включи|открой|покажи|запусти)?\s*(телеканал|канал)\s+(.+)""")
             .find(cleanQuery)
         if (channelMatch != null) {
-            val channelQuery = channelMatch.groupValues[1].trim()
+            val keyword = channelMatch.groupValues[1]
+            val channelQuery = channelMatch.groupValues[2].trim()
             if (channelQuery.length >= 2) {
-                openIptvPlayer(initialChannelQuery = channelQuery)
+                val explicitTvChannel = keyword == "телеканал" ||
+                    cleanQuery.contains("иптв") ||
+                    cleanQuery.contains("iptv") ||
+                    cleanQuery.contains("тв канал") ||
+                    cleanQuery.contains("телевид")
+                if (explicitTvChannel) {
+                    openIptvPlayer(initialChannelQuery = channelQuery)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            aiHistory = renderAiDialog(footerStatus = "🗣️ Вы: «$rawQuery»\n⏳ Проверяю..."),
+                            isListening = false
+                        )
+                    }
+                    viewModelScope.launch {
+                        val matched = iptvManager.findChannelByQuery(channelQuery)
+                        if (matched != null) {
+                            openIptvPlayer(initialChannelQuery = channelQuery)
+                        } else {
+                            continueAiQueryAfterIptv(rawQuery, cleanQuery)
+                        }
+                    }
+                }
                 return true
             }
         }

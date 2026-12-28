@@ -68,6 +68,13 @@ class DeviceQuirksTest {
             apiLevel = 28,
             osKind = TvOsKind.ANDROID_TV
         )
+        val W2_SLIMBOX_11 = DeviceIdentity(
+            manufacturer = "Google",
+            model = "W2",
+            device = "p281",
+            apiLevel = 30,
+            osKind = TvOsKind.ANDROID_TV
+        )
     }
 
     @Test
@@ -123,7 +130,7 @@ class DeviceQuirksTest {
         val stick = DeviceQuirks.resolve(XIAOMI_TV_STICK_4K)
         assertEquals(480L, stick.bleRemotePostKatnissDelayMs)
         assertTrue(stick.retryZeroAudioBleMicOnce)
-        assertTrue(stick.preferIntentSpeechForBleRemote)
+        assertFalse(stick.preferIntentSpeechForBleRemote)
 
         for (other in listOf(XIAOMI_MI_BOX_3, XIAOMI_MI_BOX_4, XIAOMI_MI_BOX_S_2ND, XIAOMI_TV_HYPEROS_14, GENERIC_HEALTHY_SONY)) {
             val profile = DeviceQuirks.resolve(other)
@@ -169,6 +176,28 @@ class DeviceQuirksTest {
         assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).recoverAudioFocusAndBackoffInIptv)
         assertFalse(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).recoverAudioFocusAndBackoffInIptv)
         assertFalse(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).recoverAudioFocusAndBackoffInIptv)
+    }
+
+    @Test
+    fun w2SlimboxFastMicQuirk_activatesOnlyOnW2p281() {
+        val w2 = DeviceQuirks.resolve(W2_SLIMBOX_11)
+        assertTrue(w2.fastDirectSpeechStart)
+        assertEquals(120L, w2.katnissReleaseDelayMs)
+
+        for (other in listOf(
+            XIAOMI_TV_STICK_4K,
+            XIAOMI_MI_BOX_4,
+            XIAOMI_MI_BOX_3,
+            XIAOMI_MI_BOX_S_2ND,
+            XIAOMI_TV_HYPEROS_14,
+            GENERIC_HEALTHY_SONY,
+            TCL_55C645
+        )) {
+            assertFalse(
+                "fastDirectSpeechStart must be false on ${other.model}",
+                DeviceQuirks.resolve(other).fastDirectSpeechStart
+            )
+        }
     }
 
     @Test

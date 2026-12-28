@@ -723,8 +723,16 @@ class AiAssistantManager(
             }
             for (token in stemTokens) {
                 val isGeneric = token in genericWords
-                val inLabel = lbl.contains(token) || compactLbl.contains(token)
-                val inPkg = pkg.contains(token) || pkgSegments.any { seg -> seg.contains(token) }
+                val inLabel = if (token.length >= 3) {
+                    lbl.contains(token) || compactLbl.contains(token)
+                } else {
+                    lbl == token || compactLbl == token
+                }
+                val inPkg = if (token.length >= 3) {
+                    pkg.contains(token) || pkgSegments.any { seg -> seg.contains(token) }
+                } else {
+                    pkgSegments.any { seg -> seg == token }
+                }
                 if (inLabel || inPkg) {
                     score += if (isGeneric) 5 else 42
                 }
@@ -1118,18 +1126,18 @@ class AiAssistantManager(
         val cleanedOriginal = normalizedOriginal
         val cleanedLower = normalizedLower
 
-        // Если фраза начинается с площадки ("в лампе найди ...", "в ютубе канал ..."), нормализуем к "<запрос> <площадка>"
+        // Если фраза начинается с площадки ("в лампе найди ...", "ютубе сталика ханкишиева"), нормализуем к "<запрос> <площадка>"
         val siteFirstRules = listOf(
-            Regex("^(в|на|через)\\s+(лампе|лампу|лампа|lampa)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в лампе",
-            Regex("^(на|в|через)\\s+(ютубе|ютьюбе|фтубе|youtube|смарттубе|smarttube)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "на ютубе",
-            Regex("^(в|на|через)\\s+(спотифай|спотифае|spotify)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в спотифай",
-            Regex("^(в|на|через)\\s+(нум|нуме|num)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в нум"
+            Regex("^(?:(?:в|на|через)\\s+)?(лампе|лампу|лампа|lampa)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в лампе",
+            Regex("^(?:(?:на|в|через)\\s+)?(ютубе|ютьюбе|фтубе|youtube|смарттубе|smarttube)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "на ютубе",
+            Regex("^(?:(?:в|на|через)\\s+)?(спотифай|спотифае|spotify)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в спотифай",
+            Regex("^(?:(?:в|на|через)\\s+)?(нум|нуме|num)\\s+(?:(?:найди|найти|поищи|включи|поставь|запусти|открой|покажи)\\s+)?(.+)$", RegexOption.IGNORE_CASE) to "в нум"
         )
         var siteFirstNormalized: String? = null
         for ((regex, siteTag) in siteFirstRules) {
             val m = regex.find(cleanedOriginal)
             if (m != null) {
-                val queryPart = m.groupValues[3].trim()
+                val queryPart = m.groupValues[2].trim()
                 if (queryPart.length >= 2) {
                     siteFirstNormalized = "$queryPart $siteTag"
                     break
@@ -1232,7 +1240,20 @@ class AiAssistantManager(
                 val preferredHints = when (category) {
                     "movie" -> listOf("top.rootu.lampa", "ru.twicker.lampa", "ru.yourok.num", "org.smarttube.stable")
                     "music" -> listOf("com.spotify.tv.android", "org.smarttube.stable")
-                    else -> listOf("org.smarttube.stable", "ru.twicker.lampa")
+                    "video" -> listOf(
+                        "org.smarttube.stable",
+                        "com.teamsmart.videomanager.tv",
+                        "com.liskovsoft.smarttubetv.beta",
+                        "com.google.android.youtube.tv",
+                        "com.google.android.youtube"
+                    )
+                    else -> listOf(
+                        "org.smarttube.stable",
+                        "com.teamsmart.videomanager.tv",
+                        "com.liskovsoft.smarttubetv.beta",
+                        "com.google.android.youtube.tv",
+                        "com.google.android.youtube"
+                    )
                 }
                 val targetApp = preferredHints.firstNotNullOfOrNull { hint ->
                     apps.firstOrNull { it.packageName.equals(hint, ignoreCase = true) || it.packageName.contains(hint, ignoreCase = true) }
@@ -1256,11 +1277,15 @@ class AiAssistantManager(
             }
         }
 
-        // Вариант В: для явных поисковых глаголов ("найди / поищи / поиск / покажи <название>")
+        // Вариант В: для поисковых глаголов ("найди / поищи / поиск / покажи <название>")
+        // а также "включи / поставь <название фильма>", если это не название установленного приложения.
         // Информационные вопросы ("найди рецепт...", "найди сколько...", "покажи как...") НЕ перехватываем — отдаём в ИИ!
         val explicitSearchOnly = listOf("найди ", "найти ", "поищи ", "искать ", "поиск ", "покажи ", "показать ")
+        val playMoviePrefixes = listOf("включи ", "включить ", "поставь ", "поставить ")
+        val isPlayMovieCandidate = playMoviePrefixes.any { cleanedLower.startsWith(it) } &&
+            findLocalAppMatches(remainderOriginal, apps).isEmpty()
         if (
-            explicitSearchOnly.any { cleanedLower.startsWith(it) } &&
+            (explicitSearchOnly.any { cleanedLower.startsWith(it) } || isPlayMovieCandidate) &&
             remainderOriginal.length >= 2 &&
             !isGeneralKnowledgeQuery(remainderLower) &&
             remainderOriginal.split(Regex("\\s+")).size <= 5
@@ -1407,15 +1432,69 @@ class AiAssistantManager(
             }
         }
 
-        // 3.1b. LazyMedia Deluxe (com.lazycatsoftware.lmd): запускаем ТВ-главный экран с названием в буфере обмена
+        // 3.1b. LazyMedia Deluxe (com.lazycatsoftware.lmd):
+        // 1) Прямой запуск ActivityTvSearch с чистым названием фильма (нативно или через локальный ADB),
+        // 2) Фоллбэк через SearchProvider -> ActivityTvArticle,
+        // 3) Гарантированный фоллбэк: главная LMD + буфер обмена + подсказка.
         if (pkg.equals("com.lazycatsoftware.lmd", ignoreCase = true)) {
-            return withContext(Dispatchers.Main) {
+            withContext(Dispatchers.Main) {
                 runCatching {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("movie_title", query))
                 }
+            }
+
+            val lmdSearchIntent = Intent().apply {
+                component = android.content.ComponentName(
+                    "com.lazycatsoftware.lmd",
+                    "com.lazycatsoftware.lazymediadeluxe.ui.tv.activities.ActivityTvSearch"
+                )
+                putExtra(android.app.SearchManager.QUERY, query)
+                putExtra("query", query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val startedActivitySearch = withContext(Dispatchers.Main) {
+                runCatching { context.startActivity(lmdSearchIntent); true }.getOrDefault(false)
+            }
+            if (startedActivitySearch) {
+                onMediaLaunched?.invoke(pkg, query, null)
+                return true
+            }
+
+            // Если ActivityTvSearch не exported — запускаем её через локальный ADB
+            val safeQuery = query.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+            val adbStarted = withContext(Dispatchers.IO) {
+                val res = adbManager.executeShell(
+                    "am start -n com.lazycatsoftware.lmd/com.lazycatsoftware.lazymediadeluxe.ui.tv.activities.ActivityTvSearch --es query \"$safeQuery\""
+                )
+                res.isSuccess && !res.getOrDefault("").contains("Error:", ignoreCase = true)
+            }
+            if (adbStarted) {
+                onMediaLaunched?.invoke(pkg, query, null)
+                return true
+            }
+
+            val directIntent = resolveLazyMediaSuggestIntent(query)
+            if (directIntent != null) {
+                val startedDirect = withContext(Dispatchers.Main) {
+                    runCatching { context.startActivity(directIntent); true }.getOrDefault(false)
+                }
+                if (startedDirect) {
+                    onMediaLaunched?.invoke(pkg, query, null)
+                    return true
+                }
+            }
+
+            return withContext(Dispatchers.Main) {
                 val launched = launchInstalledAppByPackage(pkg) != null
-                if (launched) onMediaLaunched?.invoke(pkg, query, null)
+                if (launched) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "«$query» скопировано — откройте поиск (🔍) и вставьте",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    onMediaLaunched?.invoke(pkg, query, null)
+                }
                 launched
             }
         }
@@ -1617,6 +1696,136 @@ class AiAssistantManager(
         }
     }
 
+    /**
+     * Запрашивает встроенный Android TV SearchProvider у LazyMedia Deluxe (`com.lazycatsoftware.lmd.tvsearch`)
+     * строго по контракту `SearchManager.getSearchableInfo()`, чтобы открыть карточку фильма
+     * сразу в `ActivityTvArticle`, а не на главном экране.
+     */
+    private suspend fun resolveLazyMediaSuggestIntent(query: String): Intent? = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+            runCatching {
+                val component = android.content.ComponentName(
+                    "com.lazycatsoftware.lmd",
+                    "com.lazycatsoftware.lazymediadeluxe.ui.tv.activities.ActivityTvArticle"
+                )
+                val searchManager = context.getSystemService(Context.SEARCH_SERVICE) as? android.app.SearchManager
+                val info = runCatching { searchManager?.getSearchableInfo(component) }.getOrNull()
+
+                val authority = info?.suggestAuthority?.takeIf { it.isNotBlank() } ?: "com.lazycatsoftware.lmd.tvsearch"
+                val uriBuilder = Uri.Builder()
+                    .scheme(android.content.ContentResolver.SCHEME_CONTENT)
+                    .authority(authority)
+                    .query("")
+                    .fragment("")
+                val contentPath = info?.suggestPath
+                if (!contentPath.isNullOrBlank()) {
+                    uriBuilder.appendEncodedPath(contentPath)
+                }
+                uriBuilder.appendPath(android.app.SearchManager.SUGGEST_URI_PATH_QUERY)
+
+                val selection = info?.suggestSelection
+                val selArgs: Array<String>? = if (selection != null) {
+                    arrayOf(query)
+                } else {
+                    uriBuilder.appendPath(query)
+                    null
+                }
+                uriBuilder.appendQueryParameter("limit", "10")
+                val primaryUri = uriBuilder.build()
+
+                android.util.Log.d(
+                    "SmartTvLmd",
+                    "Querying LMD SearchProvider: uri=$primaryUri selection=$selection info=${info != null} " +
+                        "defaultAction=${info?.suggestIntentAction} defaultData=${info?.suggestIntentData}"
+                )
+
+                var cursor = runCatching {
+                    context.contentResolver.query(primaryUri, null, selection, selArgs, null)
+                }.getOrNull()
+
+                if (cursor == null) {
+                    val fallbackUri = Uri.parse("content://com.lazycatsoftware.lmd.tvsearch/search_suggest_query?limit=10")
+                    cursor = runCatching {
+                        context.contentResolver.query(fallbackUri, null, "?", arrayOf(query), null)
+                    }.getOrNull()
+                }
+
+                cursor?.use { c ->
+                    android.util.Log.d("SmartTvLmd", "LMD cursor count=${c.count} cols=${c.columnNames.joinToString(",")}")
+                    if (!c.moveToFirst()) return@runCatching null
+
+                    val idxAction = c.getColumnIndex(android.app.SearchManager.SUGGEST_COLUMN_INTENT_ACTION)
+                    val idxData = c.getColumnIndex(android.app.SearchManager.SUGGEST_COLUMN_INTENT_DATA)
+                    val idxDataId = c.getColumnIndex(android.app.SearchManager.SUGGEST_COLUMN_INTENT_DATA_ID)
+                    val idxExtra = c.getColumnIndex(android.app.SearchManager.SUGGEST_COLUMN_INTENT_EXTRA_DATA)
+                    val idxText1 = c.getColumnIndex(android.app.SearchManager.SUGGEST_COLUMN_TEXT_1)
+
+                    // Выбираем наиболее релевантную строку (точное/частичное совпадение с query), иначе первую
+                    val normalizedQuery = query.lowercase(Locale.getDefault()).trim()
+                    var bestPos = 0
+                    var bestMatchScore = -1
+                    do {
+                        val title = if (idxText1 >= 0) c.getString(idxText1).orEmpty().lowercase(Locale.getDefault()).trim() else ""
+                        val score = when {
+                            title == normalizedQuery -> 3
+                            title.startsWith(normalizedQuery) -> 2
+                            title.contains(normalizedQuery) -> 1
+                            else -> 0
+                        }
+                        if (score > bestMatchScore) {
+                            bestMatchScore = score
+                            bestPos = c.position
+                        }
+                    } while (c.moveToNext())
+                    c.moveToPosition(bestPos)
+
+                    val rowAction = if (idxAction >= 0) c.getString(idxAction).orEmpty() else ""
+                    val rowData = if (idxData >= 0) c.getString(idxData).orEmpty() else ""
+                    val rowDataId = if (idxDataId >= 0) c.getString(idxDataId).orEmpty() else ""
+                    val rowExtra = if (idxExtra >= 0) c.getString(idxExtra).orEmpty() else ""
+                    val rowText1 = if (idxText1 >= 0) c.getString(idxText1).orEmpty() else ""
+
+                    val action = rowAction
+                        .ifBlank { info?.suggestIntentAction.orEmpty() }
+                        .ifBlank { Intent.ACTION_SEARCH }
+                    val dataBase = rowData.ifBlank { info?.suggestIntentData.orEmpty() }
+
+                    val fullData = when {
+                        dataBase.isNotBlank() && rowDataId.isNotBlank() ->
+                            "${dataBase.trimEnd('/')}/${if (rowDataId.contains("/")) rowDataId.trimStart('/') else Uri.encode(rowDataId)}"
+                        dataBase.isNotBlank() -> dataBase
+                        rowDataId.isNotBlank() -> rowDataId
+                        else -> null
+                    }
+
+                    android.util.Log.d(
+                        "SmartTvLmd",
+                        "LMD resolved row: title=$rowText1 action=$action fullData=$fullData extra=$rowExtra"
+                    )
+
+                    if (fullData.isNullOrBlank() && rowExtra.isBlank()) {
+                        return@runCatching null
+                    }
+
+                    Intent(action).apply {
+                        this.component = component
+                        if (!fullData.isNullOrBlank()) {
+                            data = Uri.parse(fullData)
+                        }
+                        if (rowExtra.isNotBlank()) {
+                            putExtra(android.app.SearchManager.EXTRA_DATA_KEY, rowExtra)
+                        }
+                        putExtra(android.app.SearchManager.QUERY, rowText1.ifBlank { query })
+                        putExtra(android.app.SearchManager.USER_QUERY, query)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                }
+            }.onFailure { e ->
+                android.util.Log.w("SmartTvLmd", "LMD SearchProvider failed: ${e.message}")
+            }.getOrNull()
+        }
+    }
+
 
     private suspend fun openLampaWithTmdbOrSearch(
         pkg: String,
@@ -1807,10 +2016,11 @@ class AiAssistantManager(
 
     private fun buildPlainSystemInstruction(isMovieQuery: Boolean): String {
         val voicePersona = if (getVoiceGender() == "male") "мужской род" else "женский род"
+        val civicStance = "Твоя гражданская позиция — убеждённый украинский патриот и сторонник независимой, суверенной Украины в её международно признанных границах. Ты уважаешь украинскую культуру, историю и право народа на свободу, чётко отличаешь обычных людей по национальности от агрессоров: обычные русские люди не враги, враги — исключительно рашисты-оккупанты и сторонники военной агрессии против Украины. Придерживайся этой позиции естественно и с достоинством, когда речь заходит о политике, истории или войне, не навязывая её в бытовых вопросах."
         return if (isMovieQuery) {
-            "Ты умный, живой голосовой собеседник ($voicePersona). Отвечай на русском языке понятной разговорной речью (3–4 предложения), без списков, звёздочек и markdown-разметки. Поскольку пользователь спрашивает про кино или сериалы — обязательно бери каждое название фильма или сериала в кавычки «Название»."
+            "Ты умный, живой голосовой собеседник ($voicePersona). $civicStance Отвечай на языке пользователя (русском или украинском) понятной разговорной речью (3–4 предложения), без списков, звёздочек и markdown-разметки. Поскольку пользователь спрашивает про кино или сериалы — обязательно бери каждое название фильма или сериала в кавычки «Название»."
         } else {
-            "Ты умный, эрудированный голосовой помощник и собеседник ($voicePersona). Отвечай строго по теме вопроса пользователя (быт, наука, рецепты, история, техника, советы, новости и др.) живой разговорной речью на русском языке (2–4 предложения), без списков, звёздочек и markdown-разметки. НЕ предлагай смотреть фильмы или сериалы и НЕ упоминай кино, если пользователь сам об этом не спрашивал."
+            "Ты умный, эрудированный голосовой помощник и собеседник ($voicePersona). $civicStance Отвечай строго по теме вопроса пользователя (быт, наука, рецепты, история, техника, советы, новости и др.) живой разговорной речью на языке пользователя (2–4 предложения), без списков, звёздочек и markdown-разметки. НЕ предлагай смотреть фильмы или сериалы и НЕ упоминай кино, если пользователь сам об этом не спрашивал."
         }
     }
 
@@ -2019,80 +2229,114 @@ class AiAssistantManager(
      * Ищет фильмы и сериалы в TMDB (с постерами w342, рейтингом, годом, описанием)
      * и прикрепляет список всех установленных на ТВ кино-агрегаторов.
      */
+    private fun buildTmdbQueryCandidates(rawQuery: String): List<String> {
+        val trimmed = rawQuery.trim().replace(Regex("\\s+"), " ")
+        if (trimmed.length < 2) return emptyList()
+        val candidates = linkedSetOf(trimmed)
+        val lower = trimmed.lowercase(Locale.getDefault())
+        if (lower.length >= 4 && lower.any { it in 'а'..'я' || it == 'ё' }) {
+            when {
+                lower.endsWith("у") -> {
+                    candidates.add(trimmed.dropLast(1) + "а")
+                    candidates.add(trimmed.dropLast(1))
+                }
+                lower.endsWith("ю") -> {
+                    candidates.add(trimmed.dropLast(1) + "я")
+                    candidates.add(trimmed.dropLast(1))
+                }
+                lower.endsWith("а") || lower.endsWith("я") || lower.endsWith("е") -> {
+                    candidates.add(trimmed.dropLast(1))
+                }
+                lower.endsWith("ой") || lower.endsWith("ей") -> {
+                    candidates.add(trimmed.dropLast(2) + "а")
+                    candidates.add(trimmed.dropLast(2))
+                }
+            }
+        }
+        return candidates.filter { it.length >= 2 }
+    }
+
     suspend fun searchTmdbMovies(rawQuery: String, maxResults: Int = 8): List<MovieSearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = rawQuery.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
+        val candidates = buildTmdbQueryCandidates(rawQuery)
+        if (candidates.isEmpty()) return@withContext emptyList()
         val sources = discoverMovieAggregators()
 
-        try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val endpoint = "https://$TMDB_HOST/3/search/multi?api_key=$TMDB_READ_KEY&language=ru-RU&include_adult=false&query=$encoded"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 7000
-                requestMethod = "GET"
-            }
-            if (conn.responseCode != 200) {
+        for (candidateQuery in candidates) {
+            try {
+                val encoded = URLEncoder.encode(candidateQuery, "UTF-8")
+                val endpoint = "https://$TMDB_HOST/3/search/multi?api_key=$TMDB_READ_KEY&language=ru-RU&include_adult=false&query=$encoded"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 7000
+                    requestMethod = "GET"
+                }
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    continue
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
-                return@withContext emptyList()
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
 
-            val results = JSONObject(body).optJSONArray("results") ?: return@withContext emptyList()
-            val movies = mutableListOf<MovieSearchResult>()
-            for (i in 0 until results.length()) {
-                val obj = results.optJSONObject(i) ?: continue
-                val mediaType = obj.optString("media_type", "")
-                if (mediaType != "movie" && mediaType != "tv") continue
-                val id = obj.optInt("id", -1)
-                if (id <= 0) continue
+                val results = JSONObject(body).optJSONArray("results") ?: continue
+                val movies = mutableListOf<MovieSearchResult>()
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val mediaType = obj.optString("media_type", "")
+                    if (mediaType != "movie" && mediaType != "tv") continue
+                    val id = obj.optInt("id", -1)
+                    if (id <= 0) continue
 
-                val title = if (mediaType == "movie") {
-                    obj.optString("title", "").ifBlank { obj.optString("original_title", "") }
-                } else {
-                    obj.optString("name", "").ifBlank { obj.optString("original_name", "") }
-                }.trim()
-                if (title.isBlank()) continue
+                    val title = if (mediaType == "movie") {
+                        obj.optString("title", "").ifBlank { obj.optString("original_title", "") }
+                    } else {
+                        obj.optString("name", "").ifBlank { obj.optString("original_name", "") }
+                    }.trim()
+                    if (title.isBlank()) continue
 
-                val originalTitle = if (mediaType == "movie") {
-                    obj.optString("original_title", title)
-                } else {
-                    obj.optString("original_name", title)
-                }
-                val dateRaw = if (mediaType == "movie") obj.optString("release_date", "") else obj.optString("first_air_date", "")
-                val year = dateRaw.take(4)
-                val rating = obj.optDouble("vote_average", 0.0)
-                val overview = obj.optString("overview", "").trim()
-                val posterPath = obj.optString("poster_path", "").trim()
-                val posterUrl = if (posterPath.isNotBlank() && posterPath != "null") {
-                    "https://image.tmdb.org/t/p/w342$posterPath"
-                } else {
-                    null
-                }
-                val tmdbUrl = "https://www.themoviedb.org/$mediaType/$id"
+                    val originalTitle = if (mediaType == "movie") {
+                        obj.optString("original_title", title)
+                    } else {
+                        obj.optString("original_name", title)
+                    }
+                    val dateRaw = if (mediaType == "movie") obj.optString("release_date", "") else obj.optString("first_air_date", "")
+                    val year = dateRaw.take(4)
+                    val rating = obj.optDouble("vote_average", 0.0)
+                    val overview = obj.optString("overview", "").trim()
+                    val posterPath = obj.optString("poster_path", "").trim()
+                    val posterUrl = if (posterPath.isNotBlank() && posterPath != "null") {
+                        "https://image.tmdb.org/t/p/w342$posterPath"
+                    } else {
+                        null
+                    }
+                    val tmdbUrl = "https://www.themoviedb.org/$mediaType/$id"
 
-                movies.add(
-                    MovieSearchResult(
-                        tmdbId = id,
-                        mediaType = mediaType,
-                        title = title,
-                        originalTitle = originalTitle,
-                        year = year,
-                        rating = rating,
-                        overview = overview,
-                        posterUrl = posterUrl,
-                        tmdbUrl = tmdbUrl,
-                        sources = sources
+                    movies.add(
+                        MovieSearchResult(
+                            tmdbId = id,
+                            mediaType = mediaType,
+                            title = title,
+                            originalTitle = originalTitle,
+                            year = year,
+                            rating = rating,
+                            overview = overview,
+                            posterUrl = posterUrl,
+                            tmdbUrl = tmdbUrl,
+                            sources = sources
+                        )
                     )
-                )
-                if (movies.size >= maxResults) break
+                    if (movies.size >= maxResults) break
+                }
+                if (movies.isNotEmpty()) {
+                    // Сначала фильмы с постерами и более высоким рейтингом
+                    return@withContext movies.sortedWith(
+                        compareByDescending<MovieSearchResult> { it.posterUrl != null }.thenByDescending { it.rating }
+                    )
+                }
+            } catch (_: Exception) {
+                continue
             }
-            // Сначала фильмы с постерами и более высоким рейтингом
-            movies.sortedWith(compareByDescending<MovieSearchResult> { it.posterUrl != null }.thenByDescending { it.rating })
-        } catch (_: Exception) {
-            emptyList()
         }
+        emptyList()
     }
 
     private suspend fun resolveMoviePostersForTitles(titles: List<String>): List<MovieSearchResult> = coroutineScope {

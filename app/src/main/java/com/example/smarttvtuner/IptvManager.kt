@@ -141,7 +141,7 @@ class IptvManager(private val context: Context) {
             ),
             IptvCategoryTab(
                 id = "kids",
-                label = "🧸 Детские",
+                label = "🎈 Детские",
                 url = "https://iptv-org.github.io/iptv/categories/kids.m3u"
             ),
             IptvCategoryTab(

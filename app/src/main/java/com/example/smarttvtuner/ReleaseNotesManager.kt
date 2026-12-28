@@ -210,6 +210,39 @@ object ReleaseNotesManager {
     }
 
     private fun curatedReleaseForVersion(versionCode: Int, cleanVersion: String): WhatsNewRelease {
+        if (cleanVersion == "2.0.1") {
+            return WhatsNewRelease(
+                versionCode = versionCode,
+                versionName = cleanVersion,
+                headline = "New Smart 2.0.1: стабильный голос, точный поиск и лёгкий APK",
+                tips = listOf(
+                    WhatsNewTip(
+                        emoji = "🎙️",
+                        title = "Голосовой ввод без перехвата Google Ассистентом",
+                        description = "На Xiaomi TV Stick 4K (MiTV-AYFR0) микрофон пульта открывает ИИ-агент напрямую без полосы Google; на Amlogic W2 ускорен старт микрофона.",
+                        howToUse = "Нажмите кнопку микрофона на пульте и сразу говорите команду — повторные запросы подряд тоже работают с первого раза."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🎬",
+                        title = "Умный поиск кино, YouTube и LazyMedia",
+                        description = "Прямой переход в поиск LazyMedia Deluxe, исправлен запуск YouTube-каналов («открой канал ...» больше не открывает IPTV), память старого фильма очищается автоматически.",
+                        howToUse = "Скажите: «открой Дюну» или «открой в ютубе ...» — выберите нужный кинотеатр прямо под постером."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🇺🇦",
+                        title = "Обновлённый характер ИИ-агента",
+                        description = "ИИ-агент отвечает на русском или украинском языке, поддерживает независимость Украины и чётко отличает обычных людей от оккупантов.",
+                        howToUse = "Задайте любой вопрос голосом или текстом в окне «ИИ-агент»."
+                    ),
+                    WhatsNewTip(
+                        emoji = "⚡",
+                        title = "Облегчённый современный APK (~3.8 МБ)",
+                        description = "Ретро-ветка Android 7 вынесена отдельно, современное приложение стало чище и легче (Android 8.0+), плюс подправлены плитки погоды и иконки жанров IPTV.",
+                        howToUse = "Все обновления и профили под конкретную приставку подтягиваются автоматически."
+                    )
+                )
+            )
+        }
         if (cleanVersion == "2.0.0") {
             return WhatsNewRelease(
                 versionCode = versionCode,

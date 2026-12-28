@@ -270,23 +270,36 @@ object CoreStackBootstrapManager {
         context: Context,
         adbManager: AdbManager
     ): Boolean = withContext(Dispatchers.IO) {
-        if (VoiceButtonService.isServiceEnabledInSystem(context)) return@withContext true
         val profile = TvPlatformDetector.detect(context)
-        if (profile.useZeroAdbMode || !adbManager.isLocalAdbUsable()) return@withContext false
+        if (profile.useZeroAdbMode || !adbManager.isLocalAdbUsable()) {
+            return@withContext VoiceButtonService.isServiceEnabledInSystem(context)
+        }
+
+        val needsAudioPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO
+        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        val needsAcc = !VoiceButtonService.isServiceEnabledInSystem(context)
+        if (!needsAudioPerm && !needsAcc) return@withContext true
 
         val probe = adbManager.executeShell("echo adb_ok", timeoutMs = 3_000L)
-        if (probe.isFailure || !probe.getOrDefault("").contains("adb_ok")) return@withContext false
+        if (probe.isFailure || !probe.getOrDefault("").contains("adb_ok")) return@withContext !needsAcc
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            adbManager.executeShell("appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow", timeoutMs = 4_000L)
+        if (needsAudioPerm) {
+            adbManager.executeShell("pm grant ${context.packageName} android.permission.RECORD_AUDIO", timeoutMs = 4_000L)
         }
-        val shortComp = "${context.packageName}/.VoiceButtonService"
-        val fullComp = "${context.packageName}/${VoiceButtonService::class.java.name}"
-        val currentAcc = adbManager.executeShell("settings get secure enabled_accessibility_services", timeoutMs = 4_000L)
-            .getOrDefault("")
-        val merged = mergeVoiceAccessibilityService(currentAcc, shortComp, fullComp)
-        adbManager.executeShell("settings put secure enabled_accessibility_services $merged", timeoutMs = 4_000L)
-        adbManager.executeShell("settings put secure accessibility_enabled 1", timeoutMs = 4_000L)
+        if (needsAcc) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                adbManager.executeShell("appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow", timeoutMs = 4_000L)
+            }
+            val shortComp = "${context.packageName}/.VoiceButtonService"
+            val fullComp = "${context.packageName}/${VoiceButtonService::class.java.name}"
+            val currentAcc = adbManager.executeShell("settings get secure enabled_accessibility_services", timeoutMs = 4_000L)
+                .getOrDefault("")
+            val merged = mergeVoiceAccessibilityService(currentAcc, shortComp, fullComp)
+            adbManager.executeShell("settings put secure enabled_accessibility_services $merged", timeoutMs = 4_000L)
+            adbManager.executeShell("settings put secure accessibility_enabled 1", timeoutMs = 4_000L)
+        }
         true
     }
 }

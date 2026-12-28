@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             viewModel.voiceTriggerEvents.collect {
-                delay(140)
+                delay(25)
                 startSystemVoiceRecognition()
             }
         }
@@ -373,7 +373,8 @@ class MainActivity : ComponentActivity() {
         ) {
             startSystemVoiceRecognition()
         } else {
-            viewModel.openAiAssistant(autoStartVoice = true)
+            viewModel.openAiAssistant(autoStartVoice = false)
+            startSystemVoiceRecognition()
         }
     }
 
@@ -603,10 +604,10 @@ class MainActivity : ComponentActivity() {
             hadActiveRecognizer -> katnissDelayMs
             wasTtsSpeaking -> 360L
             sinceLastStop < katnissDelayMs -> (katnissDelayMs - sinceLastStop).coerceAtLeast(80L)
-            else -> 60L
+            else -> 0L
         }
 
-        viewModel.updateSpeechUi("🎙 Включаю микрофон...", listening = true)
+        viewModel.updateSpeechUi("⏳ Открываю микрофон (дождитесь сигнала)...", listening = true)
 
         speechStartJob = lifecycleScope.launch {
             if (settleDelayMs > 0L) {
@@ -618,6 +619,8 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, if (quirks.fastDirectSpeechStart) 2400L else 1800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             }
@@ -633,7 +636,7 @@ class MainActivity : ComponentActivity() {
                                 speechRetryCount = 0
                                 VoiceButtonService.setDirectSpeechActive(true)
                                 armSpeechWatchdog(15_000L)
-                                viewModel.updateSpeechUi("🎙 Микрофон активен — говорите!", listening = true)
+                                viewModel.updateSpeechUi("🎙 ГОВОРИТЕ! Микрофон слушает", listening = true)
                                 // Изолированный квирк для Xiaomi TV Stick 4K (AtvRemote.BleRemoteDevice):
                                 // если BLE-микрофон пульта не открылся (ошибка F04 / 0 байт, 0 вызовов onRmsChanged за 1.7с),
                                 // один раз тихо переоткрываем SpeechRecognizer, чтобы AudioBridgeX активировал поток.

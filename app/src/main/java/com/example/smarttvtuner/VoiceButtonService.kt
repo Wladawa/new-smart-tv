@@ -171,7 +171,8 @@ class VoiceButtonService : AccessibilityService() {
 
         private val ASSISTANT_HIJACK_PACKAGES: Set<String> = setOf(
             "com.google.android.katniss",
-            "com.google.android.googlequicksearchbox"
+            "com.google.android.googlequicksearchbox",
+            "com.ugoos.suggestions"
         )
 
         fun isHomeOverrideEnabled(context: Context): Boolean {

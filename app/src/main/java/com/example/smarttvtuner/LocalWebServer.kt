@@ -181,6 +181,10 @@ class LocalWebServer(
                     contentType = "text/html; charset=utf-8"
                     responseBody = buildMobileWebUi()
                 }
+                method == "GET" && path == "/diag" -> {
+                    contentType = "text/plain; charset=utf-8"
+                    responseBody = DiagnosticsReporter.buildLocalDiagText(context)
+                }
                 method == "GET" && path == "/api/diagnostics" -> {
                     contentType = "application/json; charset=utf-8"
                     extraHeaders = "Content-Disposition: attachment; filename=\"new_smart_diagnostics.json\"\r\n"

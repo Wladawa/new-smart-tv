@@ -813,6 +813,9 @@ class AdbManager(private val context: Context) {
         executeShell("cmd role add-role-holder android.app.role.HOME ${context.packageName}")
         executeShell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT ${context.packageName}")
         executeShell("settings put secure assistant $myComponent")
+        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY)) {
+            executeShell("settings put secure voice_interaction_service ''")
+        }
 
         // 3. Восстанавливаем системный движок распознавания голоса и права на микрофон + установку APK
         executeShell("settings put secure voice_recognition_service $katnissRecognizer")
@@ -885,6 +888,11 @@ class AdbManager(private val context: Context) {
         restoreStockHomeLaunchers()
         executeShell("cmd role remove-role-holder --user 0 android.app.role.HOME ${context.packageName}")
         executeShell("cmd role remove-role-holder android.app.role.HOME ${context.packageName}")
+        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY)) {
+            val katnissVis = "com.google.android.katniss/.search.serviceapi.KatnissVoiceInteractionService"
+            executeShell("settings put secure assistant $katnissVis")
+            executeShell("settings put secure voice_interaction_service $katnissVis")
+        }
 
         when {
             isPackageInstalled("com.google.android.apps.tv.launcherx") -> {

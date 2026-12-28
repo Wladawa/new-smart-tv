@@ -49,10 +49,10 @@ android {
 
     defaultConfig {
         applicationId = "com.example.smarttvtuner"
-        minSdk = 23
+        minSdk = 26
         targetSdk = 34
-        versionCode = 27
-        versionName = "2.0.0"
+        versionCode = 28
+        versionName = "2.0.1"
 
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"$defaultGeminiApiKey\"")
         buildConfigField("String", "DIAGNOSTICS_ENDPOINT_URL", "\"$diagnosticsEndpointUrl\"")

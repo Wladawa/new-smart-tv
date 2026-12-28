@@ -99,7 +99,8 @@ data class DeviceQuirkProfile(
     val disableAutoPowerOffOnTvPanel: Boolean = false,
     val preferIntentSpeechOnHyperOsTv: Boolean = false,
     val bypassAccessibilityKeyFilterForRemote: Boolean = false,
-    val recoverAudioFocusAndBackoffInIptv: Boolean = false
+    val recoverAudioFocusAndBackoffInIptv: Boolean = false,
+    val fastDirectSpeechStart: Boolean = false
 ) {
     fun hasQuirk(id: String): Boolean = id in activeQuirkIds
 }
@@ -114,6 +115,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY = "xiaomi_stick_4k_ble_mic_recovery"
     const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
     const val QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY = "tcl_gtv_iptv_audio_focus_recovery"
+    const val QUIRK_W2_SLIMBOX_FAST_MIC = "w2_p281_slimbox_fast_direct_mic"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -208,6 +210,13 @@ object DeviceQuirks {
             matchers = listOf(
                 DeviceMatcher(manufacturerContains = "TCL", osKind = TvOsKind.GOOGLE_TV, minApi = 30)
             )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_W2_SLIMBOX_FAST_MIC,
+            description = "Amlogic W2 / p281 (SlimBOXtv, Android TV 11): мгновенный старт SpeechRecognizer (0 мс) без ожидания SODA и с минимальной задержкой переоткрытия",
+            matchers = listOf(
+                DeviceMatcher(modelContains = "W2", deviceExact = "p281", maxApi = 31)
+            )
         )
     )
 
@@ -219,17 +228,22 @@ object DeviceQuirks {
 
         return DeviceQuirkProfile(
             activeQuirkIds = active,
-            katnissReleaseDelayMs = if (QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active) 380L else 280L,
+            katnissReleaseDelayMs = when {
+                QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active -> 380L
+                QUIRK_W2_SLIMBOX_FAST_MIC in active -> 120L
+                else -> 280L
+            },
             bleRemotePostKatnissDelayMs = if (QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active) 480L else 340L,
             retryZeroAudioBleMicOnce = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active,
-            preferIntentSpeechForBleRemote = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active,
+            preferIntentSpeechForBleRemote = false,
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
             disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
             preferIntentSpeechOnHyperOsTv = false,
             bypassAccessibilityKeyFilterForRemote = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH in active,
-            recoverAudioFocusAndBackoffInIptv = QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY in active
+            recoverAudioFocusAndBackoffInIptv = QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY in active,
+            fastDirectSpeechStart = QUIRK_W2_SLIMBOX_FAST_MIC in active
         )
     }
 

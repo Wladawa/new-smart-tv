@@ -408,6 +408,68 @@ object DiagnosticsReporter {
             extra = mapOf("thread" to threadName)
         )
         writePendingReport(ctx, "crash_${System.currentTimeMillis()}_$fingerprint.json", payload)
+
+        // Дублируем читаемый краш-лог локально и в /sdcard/Download (для диагностики Android 7 без ADB)
+        val plainCrash = buildString {
+            appendLine("=== NEW SMART CRASH ===")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Thread: $threadName")
+            appendLine("Error: $excName: $msg")
+            appendLine()
+            appendLine(stackStr)
+        }
+        runCatching {
+            File(ctx.filesDir, "last_crash.txt").writeText(plainCrash, Charsets.UTF_8)
+        }
+    }
+
+    /**
+     * Компактный текстовый снимок для локального GET /diag (порт :8080) — работает без ADB и без интернета.
+     */
+    fun buildLocalDiagText(context: Context): String {
+        val ctx = context.applicationContext
+        val lastCrashFile = File(ctx.filesDir, "last_crash.txt")
+        val lastCrash = runCatching { if (lastCrashFile.exists()) lastCrashFile.readText(Charsets.UTF_8) else "" }.getOrDefault("")
+        val pendingSummary = runCatching {
+            pendingDir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.take(3)
+                ?.joinToString("\n---\n") { f -> "${f.name}:\n${f.readText(Charsets.UTF_8).take(2500)}" }
+                .orEmpty()
+        }.getOrDefault("")
+        val speechAvail = runCatching { android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) }.getOrDefault(false)
+        val recPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            ctx,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val lastStatus = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_UPLOAD_STATUS, "none")
+            .orEmpty()
+        val crumbs = synchronized(breadcrumbsLock) { breadcrumbs.toList().takeLast(25) }
+
+        return buildString {
+            appendLine("=== NEW SMART LOCAL DIAG ===")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ABIs=${Build.SUPPORTED_ABIS.joinToString(",")}")
+            appendLine("App: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("SpeechRecognizer available: $speechAvail, RECORD_AUDIO granted: $recPerm")
+            appendLine("Last cloud upload status: $lastStatus")
+            appendLine()
+            if (lastCrash.isNotBlank()) {
+                appendLine("=== LAST CRASH ===")
+                appendLine(lastCrash)
+                appendLine()
+            }
+            if (pendingSummary.isNotBlank()) {
+                appendLine("=== PENDING REPORTS ===")
+                appendLine(pendingSummary)
+                appendLine()
+            }
+            appendLine("=== RECENT BREADCRUMBS ===")
+            crumbs.forEach { appendLine(it) }
+        }
     }
 
     /**
