@@ -51,8 +51,8 @@ android {
         applicationId = "com.example.smarttvtuner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 28
-        versionName = "2.0.1"
+        versionCode = 29
+        versionName = "2.0.2"
 
         buildConfigField("String", "DEFAULT_GEMINI_API_KEY", "\"$defaultGeminiApiKey\"")
         buildConfigField("String", "DIAGNOSTICS_ENDPOINT_URL", "\"$diagnosticsEndpointUrl\"")

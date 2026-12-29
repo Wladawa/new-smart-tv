@@ -183,7 +183,9 @@ fun GlassOverlayHost(
     onToggleAutoPurgeUnused: () -> Unit = {},
     onPurgeUnusedModulesNow: () -> Unit = {},
     onInstallOrRemoveFeaturePack: (com.example.smarttvtuner.RemoteFeaturePack) -> Unit = {},
-    onVoicePickCity: () -> Unit = {}
+    onVoicePickCity: () -> Unit = {},
+    onLaunchCableTv: (String?) -> Unit = {},
+    onScanCableTvChannels: (String?) -> Unit = {}
 ) {
     val overlay = state.activeOverlay
     if (overlay is ActiveOverlay.None || overlay is ActiveOverlay.IptvPlayer) return
@@ -204,7 +206,8 @@ fun GlassOverlayHost(
         overlay is ActiveOverlay.AggregatorCatalog ||
         overlay is ActiveOverlay.MediaItemMenu ||
         overlay is ActiveOverlay.UserGuide ||
-        overlay is ActiveOverlay.ReportIssue
+        overlay is ActiveOverlay.ReportIssue ||
+        overlay is ActiveOverlay.CableTvHub
 
     // Защита от «хвостового» KeyUp и автоповторов OK/Enter после долгого нажатия (onLongClick):
     // оверлей принимает подтверждение кликом только после свежего KeyDown (repeatCount == 0) уже внутри окна.
@@ -599,6 +602,19 @@ fun GlassOverlayHost(
 
             is ActiveOverlay.QrKeys -> QrKeysOverlay(
                 serverUrl = overlay.serverUrl,
+                onDismiss = onDismiss
+            )
+
+            is ActiveOverlay.CableTvHub -> CableTvHubOverlay(
+                inputs = state.cableTvInputs,
+                onLaunchCableTv = { inputId ->
+                    onDismiss()
+                    onLaunchCableTv(inputId)
+                },
+                onScanChannels = { inputId ->
+                    onDismiss()
+                    onScanCableTvChannels(inputId)
+                },
                 onDismiss = onDismiss
             )
 
@@ -2160,6 +2176,87 @@ private fun FeatureModulesOverlay(
         GlassActionButton(
             text = "Назад",
             onClick = onBack,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+
+@Composable
+private fun CableTvHubOverlay(
+    inputs: List<com.example.smarttvtuner.CableTvInputOption>,
+    onLaunchCableTv: (String?) -> Unit,
+    onScanChannels: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    val primaryTuner = remember(inputs) { inputs.firstOrNull { it.isTuner } }
+
+    ModernSideDrawer(
+        title = "Кабельное цифровое ТВ",
+        subtitle = "Встроенный ТВ-тюнер телевизора (DVB-C / DVB-T2) и внешние входы"
+    ) {
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item(key = "cable_watch_now") {
+                GlassListOption(
+                    text = "Смотреть кабельное ТВ",
+                    subtitle = primaryTuner?.let { "${it.title} · ${it.subtitle}" }
+                        ?: "Открыть встроенный цифровой ТВ-тюнер",
+                    iconKey = "cable",
+                    isSelected = true,
+                    showChevron = true,
+                    onClick = { onLaunchCableTv(primaryTuner?.id) },
+                    modifier = Modifier.focusRequester(firstFocus)
+                )
+            }
+            item(key = "cable_scan_channels") {
+                GlassListOption(
+                    text = "Поиск цифровых каналов (DVB-C / T2)",
+                    subtitle = "Запустить системное сканирование кабельных и эфирных каналов",
+                    iconKey = "sliders",
+                    showChevron = true,
+                    onClick = { onScanChannels(primaryTuner?.id) }
+                )
+            }
+            if (inputs.isNotEmpty()) {
+                item(key = "cable_inputs_header") {
+                    Text(
+                        text = "ВХОДЫ ТЕЛЕВИЗОРА (${inputs.size})",
+                        color = GlassColors.TextDim,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
+                    )
+                }
+                items(
+                    count = inputs.size,
+                    key = { idx -> "cable_in_${inputs[idx].id}" }
+                ) { idx ->
+                    val input = inputs[idx]
+                    GlassListOption(
+                        text = input.title,
+                        subtitle = input.subtitle,
+                        iconKey = if (input.isTuner) "cable" else "desktop",
+                        trailingText = if (input.isTuner) "Тюнер" else "Вход",
+                        onClick = { onLaunchCableTv(input.id) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        GlassActionButton(
+            text = "Закрыть",
+            onClick = onDismiss,
             modifier = Modifier.fillMaxWidth()
         )
     }

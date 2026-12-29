@@ -813,7 +813,9 @@ class AdbManager(private val context: Context) {
         executeShell("cmd role add-role-holder android.app.role.HOME ${context.packageName}")
         executeShell("cmd role add-role-holder --user 0 android.app.role.ASSISTANT ${context.packageName}")
         executeShell("settings put secure assistant $myComponent")
-        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY)) {
+        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY) ||
+            DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_TV_A2_P1_BLE_MIC)
+        ) {
             executeShell("settings put secure voice_interaction_service ''")
         }
 
@@ -888,7 +890,9 @@ class AdbManager(private val context: Context) {
         restoreStockHomeLaunchers()
         executeShell("cmd role remove-role-holder --user 0 android.app.role.HOME ${context.packageName}")
         executeShell("cmd role remove-role-holder android.app.role.HOME ${context.packageName}")
-        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY)) {
+        if (DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY) ||
+            DeviceQuirks.isQuirkActive(context, DeviceQuirks.QUIRK_XIAOMI_TV_A2_P1_BLE_MIC)
+        ) {
             val katnissVis = "com.google.android.katniss/.search.serviceapi.KatnissVoiceInteractionService"
             executeShell("settings put secure assistant $katnissVis")
             executeShell("settings put secure voice_interaction_service $katnissVis")

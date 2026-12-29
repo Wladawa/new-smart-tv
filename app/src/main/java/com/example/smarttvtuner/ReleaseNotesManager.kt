@@ -210,6 +210,33 @@ object ReleaseNotesManager {
     }
 
     private fun curatedReleaseForVersion(versionCode: Int, cleanVersion: String): WhatsNewRelease {
+        if (cleanVersion == "2.0.2") {
+            return WhatsNewRelease(
+                versionCode = versionCode,
+                versionName = cleanVersion,
+                headline = "New Smart 2.0.2: кабельное цифровое ТВ и фикс голоса Xiaomi TV A2",
+                tips = listOf(
+                    WhatsNewTip(
+                        emoji = "📡",
+                        title = "Кабельное цифровое ТВ (DVB-C / DVB-T2)",
+                        description = "На телевизорах в верхней панели появилась кнопка «Кабель» для быстрого запуска встроенного цифрового ТВ-тюнера, входов HDMI и поиска каналов.",
+                        howToUse = "Короткое OK на «Кабель» — сразу кабельное ТВ; долгое OK / Меню — выбор входов и сканирование каналов. Голосом: «включи кабельное» или «настрой кабельные каналы»."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🎙️",
+                        title = "Исправлен микрофон на Xiaomi TV A2 / P1 (L50M7-EAEU)",
+                        description = "Добавлен изолированный профиль для телевизоров Xiaomi Android TV 10/11: стабильное освобождение BLE-микрофона пульта 360°, автоперезапуск при 0-байтном старте и защита экрана от автовыключения.",
+                        howToUse = "Нажмите кнопку микрофона на пульте и сразу диктуйте запрос ИИ-агенту."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🎮",
+                        title = "Кнопка «Кабельное ТВ» для пульта",
+                        description = "Кабельное цифровое ТВ теперь можно привязать к любой свободной кнопке пульта в «Режиме для продвинутых → Кнопки пульта».",
+                        howToUse = "Настройки → Режим для продвинутых → Кнопки пульта."
+                    )
+                )
+            )
+        }
         if (cleanVersion == "2.0.1") {
             return WhatsNewRelease(
                 versionCode = versionCode,

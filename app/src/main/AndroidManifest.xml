@@ -41,6 +41,9 @@
         <intent>
             <action android:name="android.intent.action.SEARCH" />
         </intent>
+        <intent>
+            <action android:name="android.media.tv.TvInputService" />
+        </intent>
         <provider android:authorities="com.lazycatsoftware.lmd.tvsearch" />
     </queries>
 

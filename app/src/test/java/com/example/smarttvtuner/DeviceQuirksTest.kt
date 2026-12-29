@@ -75,6 +75,13 @@ class DeviceQuirksTest {
             apiLevel = 30,
             osKind = TvOsKind.ANDROID_TV
         )
+        val XIAOMI_TV_A2_L50M7_EAEU = DeviceIdentity(
+            manufacturer = "Xiaomi",
+            model = "L50M7-EAEU",
+            device = "yoda",
+            apiLevel = 30,
+            osKind = TvOsKind.ANDROID_TV
+        )
     }
 
     @Test
@@ -196,6 +203,33 @@ class DeviceQuirksTest {
             assertFalse(
                 "fastDirectSpeechStart must be false on ${other.model}",
                 DeviceQuirks.resolve(other).fastDirectSpeechStart
+            )
+        }
+    }
+
+    @Test
+    fun xiaomiTvA2L50M7EaeuQuirk_activatesOnlyOnXiaomiTvPanelsApi31OrLower() {
+        val a2 = DeviceQuirks.resolve(XIAOMI_TV_A2_L50M7_EAEU)
+        assertTrue(a2.hasQuirk(DeviceQuirks.QUIRK_XIAOMI_TV_A2_P1_BLE_MIC))
+        assertEquals(480L, a2.bleRemotePostKatnissDelayMs)
+        assertEquals(340L, a2.katnissReleaseDelayMs)
+        assertTrue(a2.retryZeroAudioBleMicOnce)
+        assertTrue(a2.disableAutoPowerOffOnTvPanel)
+        assertFalse(a2.preferIntentSpeechForBleRemote)
+
+        for (other in listOf(
+            XIAOMI_TV_STICK_4K,
+            XIAOMI_MI_BOX_4,
+            XIAOMI_MI_BOX_3,
+            XIAOMI_MI_BOX_S_2ND,
+            XIAOMI_TV_HYPEROS_14,
+            GENERIC_HEALTHY_SONY,
+            TCL_55C645,
+            W2_SLIMBOX_11
+        )) {
+            assertFalse(
+                "QUIRK_XIAOMI_TV_A2_P1_BLE_MIC must not activate on ${other.model}",
+                DeviceQuirks.resolve(other).hasQuirk(DeviceQuirks.QUIRK_XIAOMI_TV_A2_P1_BLE_MIC)
             )
         }
     }

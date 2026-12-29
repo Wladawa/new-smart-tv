@@ -775,6 +775,21 @@ fun MenuVectorIcon(
                 drawPath(play, color = tint, style = stroke)
             }
 
+            "cable" -> {
+                // Иконка цифрового кабельного ТВ: экран + V-образная антенна сверху
+                val screenRect = Rect(cx - s * 0.36f, cy - s * 0.14f, cx + s * 0.36f, cy + s * 0.34f)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = screenRect.topLeft,
+                    size = screenRect.size,
+                    cornerRadius = CornerRadius(s * 0.09f, s * 0.09f),
+                    style = stroke
+                )
+                drawLine(tint, Offset(cx, cy - s * 0.14f), Offset(cx - s * 0.22f, cy - s * 0.36f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(tint, Offset(cx, cy - s * 0.14f), Offset(cx + s * 0.22f, cy - s * 0.36f), strokeWidth = sw, cap = StrokeCap.Round)
+                drawLine(tint, Offset(cx - s * 0.16f, cy + s * 0.10f), Offset(cx + s * 0.16f, cy + s * 0.10f), strokeWidth = sw, cap = StrokeCap.Round)
+            }
+
             "desktop" -> {
                 val box = s * 0.26f
                 val gap = s * 0.09f

@@ -194,7 +194,11 @@ fun LauncherScreen(
     onToggleAutoPurgeUnused: () -> Unit = {},
     onPurgeUnusedModulesNow: () -> Unit = {},
     onInstallOrRemoveFeaturePack: (com.example.smarttvtuner.RemoteFeaturePack) -> Unit = {},
-    onVoicePickCity: () -> Unit
+    onVoicePickCity: () -> Unit,
+    onOpenCableTv: () -> Unit = {},
+    onOpenCableTvHub: () -> Unit = {},
+    onLaunchCableTvInput: (String?) -> Unit = {},
+    onScanCableTvChannels: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val topBarFocusRequester = remember { FocusRequester() }
@@ -318,12 +322,15 @@ fun LauncherScreen(
                     isHourlyWeatherExpanded = state.isHourlyWeatherExpanded,
                     usbDrivesCount = state.usbDrives.size,
                     isNetworkOnline = state.connectivityStatus.isOnline,
+                    isCableTvAvailable = state.isCableTvAvailable,
                     topBarEntryFocusRequester = topBarFocusRequester,
                     downFocusRequester = if (state.isHourlyWeatherExpanded) hourlyWeatherFocusRequester else favoritesFocusRequester,
                     onWeatherClick = onToggleHourlyWeather,
                     onWeatherLongClick = onOpenWeatherCity,
                     onUsbClick = onOpenUsbStorage,
                     onIptvClick = onOpenIptv,
+                    onCableTvClick = onOpenCableTv,
+                    onCableTvLongClick = onOpenCableTvHub,
                     onNextWallpaper = onNextWallpaper,
                     onOpenWallpaperModes = onOpenWallpaperModes,
                     onAiClick = onOpenAiAssistant,
@@ -532,7 +539,9 @@ fun LauncherScreen(
             onToggleAutoPurgeUnused = onToggleAutoPurgeUnused,
             onPurgeUnusedModulesNow = onPurgeUnusedModulesNow,
             onInstallOrRemoveFeaturePack = onInstallOrRemoveFeaturePack,
-            onVoicePickCity = onVoicePickCity
+            onVoicePickCity = onVoicePickCity,
+            onLaunchCableTv = onLaunchCableTvInput,
+            onScanCableTvChannels = onScanCableTvChannels
         )
 
         // 4. Полноэкранный встроенный IPTV-плеер (Media3 ExoPlayer + нативный AFR)

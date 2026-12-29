@@ -330,7 +330,11 @@ class MainActivity : ComponentActivity() {
                     onVoicePickCity = {
                         viewModel.startCityVoicePick()
                         handleForegroundVoiceKey()
-                    }
+                    },
+                    onOpenCableTv = { viewModel.openCableTv() },
+                    onOpenCableTvHub = viewModel::openCableTvHub,
+                    onLaunchCableTvInput = { inputId -> viewModel.openCableTv(inputId) },
+                    onScanCableTvChannels = { inputId -> viewModel.scanCableTvChannels(inputId) }
                 )
             }
         }
@@ -458,6 +462,7 @@ class MainActivity : ComponentActivity() {
         is ActiveOverlay.CityPicker -> "CityPicker"
         is ActiveOverlay.WallpaperMode -> "WallpaperMode"
         is ActiveOverlay.IptvPlayer -> "IptvPlayer"
+        is ActiveOverlay.CableTvHub -> "CableTvHub"
         is ActiveOverlay.QrKeys -> "QrKeys"
     }
 

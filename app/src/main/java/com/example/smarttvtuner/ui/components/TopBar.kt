@@ -63,12 +63,15 @@ fun LauncherTopBar(
     isHourlyWeatherExpanded: Boolean = false,
     usbDrivesCount: Int,
     isNetworkOnline: Boolean,
+    isCableTvAvailable: Boolean = false,
     topBarEntryFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester,
     onWeatherClick: () -> Unit,
     onWeatherLongClick: () -> Unit = {},
     onUsbClick: () -> Unit,
     onIptvClick: () -> Unit,
+    onCableTvClick: () -> Unit = {},
+    onCableTvLongClick: () -> Unit = {},
     onNextWallpaper: () -> Unit,
     onOpenWallpaperModes: () -> Unit,
     onAiClick: () -> Unit,
@@ -236,6 +239,16 @@ fun LauncherTopBar(
                     onFocusedHint = onHintChange,
                     onClick = onIptvClick
                 )
+                if (isCableTvAvailable) {
+                    TopBarActionIcon(
+                        menuIconKey = "cable",
+                        label = "Кабель",
+                        hint = "OK — кабельное цифровое ТВ (DVB-C / T2)  ·  Долгое OK / Меню — входы и поиск каналов",
+                        onFocusedHint = onHintChange,
+                        onClick = onCableTvClick,
+                        onLongClick = onCableTvLongClick
+                    )
+                }
                 TopBarActionIcon(
                     menuIconKey = "wallpaper",
                     label = "Обои",

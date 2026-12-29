@@ -20,6 +20,7 @@ data class RemoteButtonBinding(
 object RemoteButtonPolicy {
 
     const val ACTION_LAUNCH_IPTV = "launch_iptv"
+    const val ACTION_LAUNCH_CABLE_TV = "launch_cable_tv"
     const val ACTION_LAUNCH_AI_VOICE = "launch_ai_voice"
     const val ACTION_NEXT_WALLPAPER = "next_wallpaper"
     const val ACTION_SLEEP_NOW = "sleep_now"

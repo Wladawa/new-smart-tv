@@ -295,6 +295,7 @@ sealed interface ActiveOverlay {
     data object CityPicker : ActiveOverlay
     data object WallpaperMode : ActiveOverlay
     data object IptvPlayer : ActiveOverlay
+    data object CableTvHub : ActiveOverlay
 
     @Immutable
     data class QrKeys(
@@ -378,6 +379,8 @@ data class LauncherUiState(
     val personalization: com.example.smarttvtuner.DesktopPersonalizationConfig = com.example.smarttvtuner.DesktopPersonalizationConfig(),
     val hiddenApps: List<TvAppItem> = emptyList(),
     val connectivityStatus: com.example.smarttvtuner.ConnectivityStatus = com.example.smarttvtuner.ConnectivityStatus(),
+    val isCableTvAvailable: Boolean = false,
+    val cableTvInputs: List<com.example.smarttvtuner.CableTvInputOption> = emptyList(),
     val isListening: Boolean = false,
     val cardVoiceContext: CardVoiceContext? = null,
     val toastMessage: String? = null,

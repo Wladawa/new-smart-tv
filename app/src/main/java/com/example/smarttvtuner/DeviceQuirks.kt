@@ -113,6 +113,7 @@ object DeviceQuirks {
     const val QUIRK_MIBOX_LEGACY_VOLUME_ADJUST = "mibox_legacy_stream_music_volume"
     const val QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS = "xiaomi_stick_4k_global_key_branded_apps"
     const val QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY = "xiaomi_stick_4k_ble_mic_recovery"
+    const val QUIRK_XIAOMI_TV_A2_P1_BLE_MIC = "xiaomi_tv_a2_p1_ble_mic_and_panel"
     const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
     const val QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY = "tcl_gtv_iptv_audio_focus_recovery"
     const val QUIRK_W2_SLIMBOX_FAST_MIC = "w2_p281_slimbox_fast_direct_mic"
@@ -188,10 +189,23 @@ object DeviceQuirks {
         ),
         DeviceQuirkRule(
             id = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY,
-            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): пауза 850 мс после закрытия Katniss PTT для освобождения AtvRemote.BleRemoteDevice + автоперезапуск при 0-байтном открытии BLE-микрофона (F04)",
+            description = "Xiaomi TV Stick 4K (MiTV-AYFR0 / soul, Android TV 11): пауза 480 мс после закрытия Katniss PTT для освобождения AtvRemote.BleRemoteDevice + автоперезапуск при 0-байтном открытии BLE-микрофона (F04)",
             matchers = listOf(
                 DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-AYFR", maxApi = 31),
                 DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "soul", maxApi = 31)
+            )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_TV_A2_P1_BLE_MIC,
+            description = "Xiaomi TV A2 / P1 / P1E (L32M..L75M, L50M7-EAEU, MiTV-MOO*, Android TV 10/11): освобождение BLE-микрофона пульта 360° (480 мс + retry 0-audio + очистка voice_interaction_service при ADB) и защита ТВ-панели от автовыключения",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L32M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L43M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L50M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L55M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L65M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "L75M", maxApi = 31),
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-MOO", maxApi = 31)
             )
         ),
         DeviceQuirkRule(
@@ -230,16 +244,22 @@ object DeviceQuirks {
             activeQuirkIds = active,
             katnissReleaseDelayMs = when {
                 QUIRK_XIAOMI_HYPEROS_MIC_RELEASE_DELAY in active -> 380L
+                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active -> 340L
                 QUIRK_W2_SLIMBOX_FAST_MIC in active -> 120L
                 else -> 280L
             },
-            bleRemotePostKatnissDelayMs = if (QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active) 480L else 340L,
-            retryZeroAudioBleMicOnce = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active,
+            bleRemotePostKatnissDelayMs = if (
+                QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active ||
+                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active
+            ) 480L else 340L,
+            retryZeroAudioBleMicOnce = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active ||
+                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active,
             preferIntentSpeechForBleRemote = false,
             disableSetupWraithOnHomePin = QUIRK_XIAOMI_GOOGLE_TV_SETUPWRAITH in active,
             forceStreamMusicVolumeAdjust = QUIRK_MIBOX_LEGACY_VOLUME_ADJUST in active,
             interceptBrandedGlobalKeyApps = QUIRK_XIAOMI_STICK_4K_GLOBAL_KEYS in active,
-            disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active,
+            disableAutoPowerOffOnTvPanel = QUIRK_XIAOMI_HYPEROS_TV_PANEL_POWER in active ||
+                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active,
             preferIntentSpeechOnHyperOsTv = false,
             bypassAccessibilityKeyFilterForRemote = QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH in active,
             recoverAudioFocusAndBackoffInIptv = QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY in active,

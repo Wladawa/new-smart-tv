@@ -163,6 +163,7 @@ fun RemoteButtonsOverlay(
                 val actionChoices = remember(quickApps) {
                     buildList {
                         add(Triple(RemoteButtonPolicy.ACTION_LAUNCH_IPTV, "Встроенное IPTV", "desktop"))
+                        add(Triple(RemoteButtonPolicy.ACTION_LAUNCH_CABLE_TV, "Кабельное цифровое ТВ (DVB-C / T2)", "cable"))
                         add(Triple(RemoteButtonPolicy.ACTION_OPEN_LAMPA, "Открыть LAMPA (с прогревом TorrServe)", "cinema"))
                         add(Triple(RemoteButtonPolicy.ACTION_OPEN_SMARTTUBE, "Открыть SmartTube / YouTube", "cinema"))
                         add(Triple(RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE, "ИИ-помощник (голосовой ввод)", "mic"))

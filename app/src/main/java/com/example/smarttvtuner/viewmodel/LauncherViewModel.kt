@@ -271,7 +271,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun autoConfigureForDetectedPlatform() {
         val profile = TvPlatformDetector.detect(appContext)
         val currentState = queryDefaultLauncherState()
-        _uiState.update { it.copy(defaultLauncherState = currentState) }
+        val cableCaps = com.example.smarttvtuner.DigitalCableTvManager.detectCapabilities(appContext)
+        _uiState.update {
+            it.copy(
+                defaultLauncherState = currentState,
+                isCableTvAvailable = cableCaps.isAvailable,
+                cableTvInputs = cableCaps.inputs
+            )
+        }
 
         // На Android TV с локальным ADB мягко восстанавливаем Accessibility-перехватчик, если система сбросила его после обновления
         if (!profile.useZeroAdbMode && adbManager.isLocalAdbUsable()) {
@@ -2902,6 +2909,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        // Голосовые команды для кабельного / эфирного цифрового ТВ (DVB-C / DVB-T2)
+        if (com.example.smarttvtuner.DigitalCableTvManager.isCableTvScanVoiceIntent(trimmed)) {
+            scanCableTvChannels()
+            return
+        }
+        if (com.example.smarttvtuner.DigitalCableTvManager.isCableTvVoiceIntent(trimmed)) {
+            openCableTv()
+            return
+        }
+
         // Голосовые команды для встроенного IPTV («включи тв», «иптв», «включи канал 1+1»)
         // Если запрос выглядит как «открой канал <блогер>», сначала асинхронно проверяем наличие в IPTV-плейлисте,
         // иначе отдаём в ИИ/YouTube/SmartTube.
@@ -3957,6 +3974,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         onUserInteraction()
         when {
             actionId == RemoteButtonPolicy.ACTION_LAUNCH_IPTV -> openIptvPlayer()
+            actionId == RemoteButtonPolicy.ACTION_LAUNCH_CABLE_TV -> openCableTv()
             actionId == RemoteButtonPolicy.ACTION_LAUNCH_AI_VOICE -> openAiAssistant(autoStartVoice = true)
             actionId == RemoteButtonPolicy.ACTION_NEXT_WALLPAPER -> stepWallpaper(1)
             actionId == RemoteButtonPolicy.ACTION_SLEEP_NOW -> setSleepMode(true)
@@ -4227,6 +4245,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     // ==================== ВСТРОЕННЫЙ IPTV-ПЛЕЕР С АВТООБНОВЛЯЕМЫМИ СПИСКАМИ ====================
+
+    fun openCableTv(preferredInputId: String? = null) {
+        onUserInteraction()
+        val (ok, msg) = com.example.smarttvtuner.DigitalCableTvManager.launchCableTv(appContext, preferredInputId)
+        if (ok) {
+            dismissOverlay()
+        }
+        showToast(msg)
+    }
+
+    fun openCableTvHub() {
+        onUserInteraction()
+        val caps = com.example.smarttvtuner.DigitalCableTvManager.detectCapabilities(appContext)
+        _uiState.update {
+            it.copy(
+                isCableTvAvailable = caps.isAvailable,
+                cableTvInputs = caps.inputs,
+                activeOverlay = ActiveOverlay.CableTvHub
+            )
+        }
+    }
+
+    fun scanCableTvChannels(preferredInputId: String? = null) {
+        onUserInteraction()
+        val (ok, msg) = com.example.smarttvtuner.DigitalCableTvManager.launchChannelScan(appContext, preferredInputId)
+        if (ok) {
+            dismissOverlay()
+        }
+        showToast(msg)
+    }
 
     fun openIptvPlayer(initialChannelQuery: String? = null, initialCategoryId: String? = null) {
         onUserInteraction()
