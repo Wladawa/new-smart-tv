@@ -140,7 +140,7 @@ object DigitalCableTvManager {
 
         val platform = TvPlatformDetector.detect(context)
         val isPanel = platform.formFactor == DeviceFormFactor.SMART_TV_PANEL
-        val isAvailable = isPanel || hasHardwareTuner || installedTunerPkg != null
+        val isAvailable = isPanel || (platform.formFactor != DeviceFormFactor.TV_STICK && hasHardwareTuner)
 
         return CableTvCapabilities(
             isAvailable = isAvailable,

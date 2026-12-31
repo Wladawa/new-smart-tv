@@ -596,6 +596,8 @@ object DiagnosticsReporter {
                     if (num > 0) "Issue #$num" else obj.optString("status", "OK")
                 }.getOrDefault("OK")
                 true to issueRef
+            } else if (code == 502) {
+                false to "HTTP 502 (требуется обновить GITHUB_TOKEN на сервере телеметрии)"
             } else {
                 false to "HTTP $code"
             }

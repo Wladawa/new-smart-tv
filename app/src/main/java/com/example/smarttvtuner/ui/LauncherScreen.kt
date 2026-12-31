@@ -272,12 +272,49 @@ fun LauncherScreen(
         val deviceTuning = remember(context) {
             com.example.smarttvtuner.TvPlatformDetector.detect(context.applicationContext).tuning
         }
+        var activeHoliday by remember {
+            mutableStateOf(com.example.smarttvtuner.HolidayWallpaperPolicy.activeHolidayGreeting())
+        }
+        LaunchedEffect(Unit) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                activeHoliday = com.example.smarttvtuner.HolidayWallpaperPolicy.activeHolidayGreeting(now)
+                val msUntilNextMinute = (60_000L - (now % 60_000L)).coerceIn(1_000L, 60_000L)
+                delay(msUntilNextMinute)
+            }
+        }
         val isFullScreenOverlay = state.isSleepMode || state.activeOverlay is ActiveOverlay.IptvPlayer
 
         // 1. Фоновые HD-обои через Coil с адаптивным даунсэмплингом под железо устройства (960p / 720p / 1080p, RGB_565).
+        // В праздничные окна (Новый год 2027 / Рождество 2027) автоматически показывается праздничная открытка.
         // При открытом полноэкранном IPTV-плеере или режиме сна фон и полки не рисуются (0% GPU overdraw).
         if (!isFullScreenOverlay) {
-            if (state.wallpaperMode != "dark" && !state.wallpaperUrl.isNullOrBlank()) {
+            val holidayDrawableRes = when (activeHoliday) {
+                com.example.smarttvtuner.HolidayGreetingKind.NEW_YEAR_2027 -> com.example.smarttvtuner.R.drawable.new_year_2027_wallpaper
+                com.example.smarttvtuner.HolidayGreetingKind.CHRISTMAS_2027 -> com.example.smarttvtuner.R.drawable.christmas_2027_wallpaper
+                com.example.smarttvtuner.HolidayGreetingKind.NONE -> null
+            }
+            if (holidayDrawableRes != null) {
+                val holidayRequest = remember(holidayDrawableRes, deviceTuning) {
+                    ImageRequest.Builder(context)
+                        .data(holidayDrawableRes)
+                        .size(Size(deviceTuning.wallpaperWidth, deviceTuning.wallpaperHeight))
+                        .allowRgb565(true)
+                        .crossfade(false)
+                        .allowHardware(true)
+                        .build()
+                }
+                AsyncImage(
+                    model = holidayRequest,
+                    contentDescription = if (activeHoliday == com.example.smarttvtuner.HolidayGreetingKind.CHRISTMAS_2027) {
+                        "С Рождеством Христовым!"
+                    } else {
+                        "С Новым 2027 Годом!"
+                    },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (state.wallpaperMode != "dark" && !state.wallpaperUrl.isNullOrBlank()) {
                 val imageRequest = remember(state.wallpaperUrl, deviceTuning) {
                     ImageRequest.Builder(context)
                         .data(state.wallpaperUrl)

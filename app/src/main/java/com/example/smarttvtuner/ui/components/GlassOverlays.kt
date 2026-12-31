@@ -1920,9 +1920,13 @@ fun SleepModeOverlay(
     onWakeUp: () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
+    val context = androidx.compose.ui.platform.LocalContext.current
     var timeText by remember { mutableStateOf(formatSleepTime()) }
     var dateText by remember { mutableStateOf(formatSleepDate()) }
     var driftStep by remember { mutableIntStateOf(0) }
+    var activeHoliday by remember {
+        mutableStateOf(com.example.smarttvtuner.HolidayWallpaperPolicy.activeHolidayGreeting())
+    }
 
     LaunchedEffect(Unit) {
         delay(50)
@@ -1931,6 +1935,7 @@ fun SleepModeOverlay(
             val now = System.currentTimeMillis()
             timeText = formatSleepTime()
             dateText = formatSleepDate()
+            activeHoliday = com.example.smarttvtuner.HolidayWallpaperPolicy.activeHolidayGreeting(now)
             driftStep = (driftStep + 1) % 4
             val msUntilNextMinute = (60_000L - (now % 60_000L)).coerceIn(1_000L, 60_000L)
             delay(msUntilNextMinute)
@@ -1972,6 +1977,13 @@ fun SleepModeOverlay(
         )
     }
 
+    val holidayDrawableRes = when (activeHoliday) {
+        com.example.smarttvtuner.HolidayGreetingKind.NEW_YEAR_2027 -> com.example.smarttvtuner.R.drawable.new_year_2027_wallpaper
+        com.example.smarttvtuner.HolidayGreetingKind.CHRISTMAS_2027 -> com.example.smarttvtuner.R.drawable.christmas_2027_wallpaper
+        com.example.smarttvtuner.HolidayGreetingKind.NONE -> null
+    }
+    val isHolidayActive = holidayDrawableRes != null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1986,10 +1998,45 @@ fun SleepModeOverlay(
                     false
                 }
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = if (isHolidayActive) Alignment.BottomCenter else Alignment.Center
     ) {
+        if (holidayDrawableRes != null && !isScreenBlackedOut) {
+            val holidayBgReq = remember(context, holidayDrawableRes) {
+                coil.request.ImageRequest.Builder(context)
+                    .data(holidayDrawableRes)
+                    .size(coil.size.Size(1920, 1080))
+                    .allowRgb565(true)
+                    .crossfade(false)
+                    .allowHardware(true)
+                    .build()
+            }
+            coil.compose.AsyncImage(
+                model = holidayBgReq,
+                contentDescription = if (activeHoliday == com.example.smarttvtuner.HolidayGreetingKind.CHRISTMAS_2027) {
+                    "С Рождеством Христовым!"
+                } else {
+                    "С Новым 2027 Годом!"
+                },
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(contentAlpha)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.62f to Color.Transparent,
+                            1.0f to Color(0xCC020612)
+                        )
+                    )
+            )
+        }
         Column(
             modifier = Modifier
+                .padding(bottom = if (isHolidayActive) 34.dp else 0.dp)
                 .offset(x = driftX, y = driftY)
                 .alpha(contentAlpha),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -1998,7 +2045,7 @@ fun SleepModeOverlay(
                 text = timeText,
                 style = TextStyle(
                     brush = nightClockBrush,
-                    fontSize = 120.sp,
+                    fontSize = if (isHolidayActive) 68.sp else 120.sp,
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.ExtraLight,
                     letterSpacing = 6.sp,

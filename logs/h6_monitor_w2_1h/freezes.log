@@ -1,0 +1,2 @@
+﻿[2026-12-30 06:55:44] FREEZE [W2] type=STALL_POS_STUCK pos=21:38 cause=TV_WIFI_OR_PLAYER_DECODER | h6_minBuf=148.5MB h6_spd=2.83MB/s h6_load=2.53 h6_temp=53C tv_mem=563MB
+[2026-12-30 06:55:49] RECOVERED [W2] pos=1678ms state=3

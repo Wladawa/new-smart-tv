@@ -210,6 +210,33 @@ object ReleaseNotesManager {
     }
 
     private fun curatedReleaseForVersion(versionCode: Int, cleanVersion: String): WhatsNewRelease {
+        if (cleanVersion == "2.1.0") {
+            return WhatsNewRelease(
+                versionCode = versionCode,
+                versionName = cleanVersion,
+                headline = "С Новым 2027 годом! Новогодний релиз New Smart 2.1.0",
+                tips = listOf(
+                    WhatsNewTip(
+                        emoji = "🎄",
+                        title = "Новогодняя и Рождественская заставки 2027",
+                        description = "С 18:00 31.12.2026 до конца дня 01.01.2027 — открытка «С Новым 2027 Годом!», а с 10:00 06.01.2027 до 00:00 08.01.2027 — открытка «С Рождеством Христовым!». После праздников всё само вернётся к вашим обычным обоям.",
+                        howToUse = "Включается и отключается полностью автоматически по времени телевизора."
+                    ),
+                    WhatsNewTip(
+                        emoji = "📡",
+                        title = "Кабельное цифровое ТВ (DVB-C / T2)",
+                        description = "На телевизорах в верхней панели доступна кнопка «Кабель» для быстрого запуска встроенного тюнера, входов HDMI и поиска каналов.",
+                        howToUse = "Короткое OK на «Кабель» — кабельное ТВ; долгое OK / Меню — входы и сканирование каналов."
+                    ),
+                    WhatsNewTip(
+                        emoji = "🎙️",
+                        title = "Стабильный голос и диагностика",
+                        description = "Улучшена работа BLE-микрофона на Xiaomi TV Stick 4K и Xiaomi TV A2 (L50M7-EAEU), а также понятная диагностика статуса облачного ИИ-агента.",
+                        howToUse = "Нажмите кнопку микрофона на пульте и говорите команду."
+                    )
+                )
+            )
+        }
         if (cleanVersion == "2.0.2") {
             return WhatsNewRelease(
                 versionCode = versionCode,
