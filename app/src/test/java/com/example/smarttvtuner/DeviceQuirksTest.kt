@@ -235,6 +235,13 @@ class DeviceQuirksTest {
     }
 
     @Test
+    fun xiaomiHyperOsWifiQuirk_activatesOnlyOnRiverApi34() {
+        assertTrue(DeviceQuirks.resolve(XIAOMI_TV_HYPEROS_14).hasQuirk(DeviceQuirks.QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT))
+        assertFalse(DeviceQuirks.resolve(XIAOMI_TV_STICK_4K).hasQuirk(DeviceQuirks.QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT))
+        assertFalse(DeviceQuirks.resolve(XIAOMI_MI_BOX_S_2ND).hasQuirk(DeviceQuirks.QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT))
+    }
+
+    @Test
     fun healthyReferenceDevices_haveZeroUnexpectedQuirks() {
         assertTrue(DeviceQuirks.resolve(GENERIC_HEALTHY_SONY).activeQuirkIds.isEmpty())
     }

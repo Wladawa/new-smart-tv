@@ -17,3 +17,9 @@
 - **Release Notes:** Добавлен почасовой прогноз погоды на 12 часов. Теперь при нажатии на виджет погоды открывается детальный список с температурой и иконками по часам. Оптимизировано потребление памяти за счет использования RGB_565 и отсутствия тяжелых анимаций.
 - **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/MainActivity.kt,app/src/main/java/com/example/smarttvtuner/WallpaperAndWeatherManager.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/main/java/com/example/smarttvtuner/ui/components/GlassOverlays.kt,app/src/main/java/com/example/smarttvtuner/viewmodel/LauncherViewModel.kt,
 
+## v2.1.1 (code 31) — Issue #39 (2026-12-31 16:11 UTC)
+- **Тип:** autofix_ready
+- **Описание:** Добавлен квирк QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT для принудительного переподключения Wi-Fi при пробуждении э
+- **Release Notes:** Исправлено автоматическое подключение Wi-Fi после включения ТВ на новых моделях Xiaomi (HyperOS).
+- **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt,app/src/main/java/com/example/smarttvtuner/WifiStartupDiagnosticsProbe.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt,
+

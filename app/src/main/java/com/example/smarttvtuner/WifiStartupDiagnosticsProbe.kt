@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object WifiStartupDiagnosticsProbe {
 
-    const val PROBE_ENABLED: Boolean = true
+    const val PROBE_ENABLED: Boolean = false
 
     private const val TAG = "WIFI_PROBE"
     private const val PREFS_NAME = "wifi_probe_prefs"
@@ -280,9 +280,24 @@ object WifiStartupDiagnosticsProbe {
     }
 
     fun onScreenWake(context: Context) {
-        if (!isActiveFor(context)) return
-        install(context)
-        startMonitoringWindow(context.applicationContext, "screen_wake")
+        val ctx = context.applicationContext
+        if (DeviceQuirks.isQuirkActive(ctx, DeviceQuirks.QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT)) {
+            ioScope.launch {
+                delay(2000)
+                val wm = ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return@launch
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val active = cm?.activeNetwork
+                if (active == null && wm.isWifiEnabled) {
+                    Log.i(TAG, "Quirk: Triggering WiFi reconnect on HyperOS wake")
+                    wm.disconnect()
+                    delay(500)
+                    wm.reconnect()
+                }
+            }
+        }
+        if (!isActiveFor(ctx)) return
+        install(ctx)
+        startMonitoringWindow(ctx, "screen_wake")
     }
 
     fun onActivityPaused() {

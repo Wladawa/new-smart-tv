@@ -117,6 +117,7 @@ object DeviceQuirks {
     const val QUIRK_XIAOMI_AFKR_REMOTE_PASSTHROUGH = "xiaomi_afkr_mibox3_remote_key_passthrough"
     const val QUIRK_TCL_GOOGLE_TV_AUDIO_FOCUS_RECOVERY = "tcl_gtv_iptv_audio_focus_recovery"
     const val QUIRK_W2_SLIMBOX_FAST_MIC = "w2_p281_slimbox_fast_direct_mic"
+    const val QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT = "xiaomi_hyperos_wifi_reconnect_on_wake"
 
     /**
      * Реестр изолированных квирков для конкретных моделей/прошивок.
@@ -230,6 +231,14 @@ object DeviceQuirks {
             description = "Amlogic W2 / p281 (SlimBOXtv, Android TV 11): мгновенный старт SpeechRecognizer (0 мс) без ожидания SODA и с минимальной задержкой переоткрытия",
             matchers = listOf(
                 DeviceMatcher(modelContains = "W2", deviceExact = "p281", maxApi = 31)
+            )
+        ),
+        DeviceQuirkRule(
+            id = QUIRK_XIAOMI_HYPEROS_WIFI_RECONNECT,
+            description = "Xiaomi TV HyperOS (MiTV-MZTU0 / river, API 34): принудительное переподключение Wi-Fi при пробуждении, если сеть не поднялась за 2с",
+            matchers = listOf(
+                DeviceMatcher(manufacturerContains = "Xiaomi", modelContains = "MiTV-MZ", minApi = 34),
+                DeviceMatcher(manufacturerContains = "Xiaomi", deviceExact = "river", minApi = 34)
             )
         )
     )
