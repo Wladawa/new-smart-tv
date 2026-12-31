@@ -50,6 +50,25 @@ object DigitalCableTvManager {
     )
 
     /**
+     * Виртуальные/стриминговые TvInputService (Xiaomi TV+, VLC и т.д.), которые регистрируются
+     * в TIF как TYPE_TUNER, но НЕ являются физическим антенным/кабельным DVB-тюнером.
+     */
+    val NON_HARDWARE_TUNER_PACKAGES: Set<String> = setOf(
+        "com.mitv.tvhome.mitvplus",
+        "org.videolan.vlc",
+        "com.google.android.videos",
+        "com.plexapp.android",
+        "tv.pluto.android",
+        "com.tubitv",
+        "com.haystack.android"
+    )
+
+    fun isVirtualStreamingInput(packageName: String?): Boolean {
+        val pkg = packageName?.trim()?.lowercase().orEmpty()
+        return pkg.isNotEmpty() && pkg in NON_HARDWARE_TUNER_PACKAGES
+    }
+
+    /**
      * Классификация типа входа Android TV Input Framework (чистая функция для unit-тестов).
      * Возвращает пару: (читаемое название категории, является ли аппаратным ТВ-тюнером).
      */
@@ -101,7 +120,9 @@ object DigitalCableTvManager {
 
         for (info in rawInputs) {
             if (info.isHidden(context)) continue
-            val (categoryLabel, isTuner) = classifyTvInputType(info.type)
+            val pkg = runCatching { info.serviceInfo?.packageName }.getOrNull()
+            val (categoryLabel, isRawTuner) = classifyTvInputType(info.type)
+            val isTuner = isRawTuner && !isVirtualStreamingInput(pkg)
             if (isTuner) hasHardwareTuner = true
             val label = runCatching { info.loadCustomLabel(context)?.toString()?.trim() }.getOrNull()
                 ?.takeIf { it.isNotBlank() }
@@ -109,7 +130,6 @@ object DigitalCableTvManager {
                     ?.takeIf { it.isNotBlank() }
                 ?: categoryLabel
             val hasSetup = runCatching { info.createSetupIntent() != null }.getOrDefault(false)
-            val pkg = runCatching { info.serviceInfo?.packageName }.getOrNull()
             mappedInputs.add(
                 CableTvInputOption(
                     id = info.id,

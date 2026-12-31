@@ -167,23 +167,9 @@ object TvPlatformDetector {
         val hasLiveTvFeature = runCatching { pm.hasSystemFeature(PackageManager.FEATURE_LIVE_TV) }.getOrDefault(false)
         val hasEthernet = runCatching { pm.hasSystemFeature(PackageManager.FEATURE_ETHERNET) }.getOrDefault(false)
 
-        val isKnownPanel = modelUpper.contains("BRAVIA") ||
-            modelUpper.contains("OLED") ||
-            modelUpper.contains("L32M") ||
-            modelUpper.contains("L43M") ||
-            modelUpper.contains("L50M") ||
-            modelUpper.contains("L55M") ||
-            modelUpper.contains("L65M") ||
-            modelUpper.contains("L75M") ||
-            modelUpper.contains("MITV-MZ") ||
-            (modelUpper.contains("MITV") && hasLiveTvFeature) ||
-            modelUpper.contains("TCL") && hasLiveTvFeature ||
-            modelUpper.contains("HISENSE") && hasLiveTvFeature ||
-            modelUpper.contains("PHILIPS") && hasLiveTvFeature ||
-            (isPackageInstalled(context, "com.xiaomi.tv.tvplayer") || isPackageInstalled(context, "com.mitv.tvhome.mitvplus"))
-
         val isKnownStick = modelUpper.contains("STICK") ||
             modelUpper.contains("AYFR") ||
+            modelUpper.contains("AESP") ||
             modelUpper.contains("SABRINA") ||
             modelUpper.contains("CHROMECAST") ||
             modelUpper.contains("AFTSS") ||
@@ -191,9 +177,34 @@ object TvPlatformDetector {
             modelUpper.contains("AFTKA") ||
             (!hasLiveTvFeature && !hasEthernet && totalRamMb <= 2150 && !modelUpper.contains("BOX"))
 
+        val isKnownBox = modelUpper.contains("AFKR") ||
+            modelUpper.contains("AXSO") ||
+            modelUpper.contains("MIBOX") ||
+            modelUpper.contains("BOX") ||
+            modelUpper.contains("SHIELD")
+
+        val isKnownPanel = !isKnownStick && !isKnownBox && (
+            modelUpper.contains("BRAVIA") ||
+                modelUpper.contains("OLED") ||
+                modelUpper.contains("L32M") ||
+                modelUpper.contains("L43M") ||
+                modelUpper.contains("L50M") ||
+                modelUpper.contains("L55M") ||
+                modelUpper.contains("L65M") ||
+                modelUpper.contains("L75M") ||
+                modelUpper.contains("MITV-MZ") ||
+                modelUpper.contains("MITV-MSS") ||
+                modelUpper.contains("MITV-MOO") ||
+                (modelUpper.contains("TCL") && hasLiveTvFeature) ||
+                (modelUpper.contains("HISENSE") && hasLiveTvFeature) ||
+                (modelUpper.contains("PHILIPS") && hasLiveTvFeature) ||
+                isPackageInstalled(context, "com.xiaomi.tv.tvplayer")
+            )
+
         val formFactor = when {
-            isKnownPanel -> DeviceFormFactor.SMART_TV_PANEL
             isKnownStick -> DeviceFormFactor.TV_STICK
+            isKnownBox -> DeviceFormFactor.TV_BOX
+            isKnownPanel -> DeviceFormFactor.SMART_TV_PANEL
             else -> DeviceFormFactor.TV_BOX
         }
 

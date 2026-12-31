@@ -41,4 +41,13 @@ class DigitalCableTvManagerTest {
         assertFalse(DigitalCableTvManager.isCableTvScanVoiceIntent("включи кабельное тв"))
         assertFalse(DigitalCableTvManager.isCableTvScanVoiceIntent("поиск фильма матрица"))
     }
+
+    @Test
+    fun virtualStreamingInputs_areNotHardwareTuners() {
+        assertTrue(DigitalCableTvManager.isVirtualStreamingInput("com.mitv.tvhome.mitvplus"))
+        assertTrue(DigitalCableTvManager.isVirtualStreamingInput("org.videolan.vlc"))
+        assertFalse(DigitalCableTvManager.isVirtualStreamingInput("com.xiaomi.tv.tvplayer"))
+        assertFalse(DigitalCableTvManager.isVirtualStreamingInput("com.mediatek.wwtv.tvcenter"))
+        assertFalse(DigitalCableTvManager.isVirtualStreamingInput(null))
+    }
 }
