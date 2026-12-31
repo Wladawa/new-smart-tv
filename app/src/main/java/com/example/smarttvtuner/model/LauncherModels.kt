@@ -364,7 +364,7 @@ data class LauncherUiState(
     val uiThemeStyle: com.example.smarttvtuner.ui.theme.UiThemeStyle = com.example.smarttvtuner.ui.theme.UiThemeStyle.WARM_CINEMA,
     val featureModulesOverview: com.example.smarttvtuner.FeatureModulesOverview = com.example.smarttvtuner.FeatureModulesOverview(),
     val selfTestSummary: String = "",
-    val appVersionName: String = "2.1.1",
+    val appVersionName: String = "2.1.2",
     val isCheckingSelfUpdate: Boolean = false,
     val selfUpdateStatus: String? = null,
     val autoDiagnosticsEnabled: Boolean = true,

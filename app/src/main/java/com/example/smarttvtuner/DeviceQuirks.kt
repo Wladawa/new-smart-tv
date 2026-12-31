@@ -257,10 +257,11 @@ object DeviceQuirks {
                 QUIRK_W2_SLIMBOX_FAST_MIC in active -> 120L
                 else -> 280L
             },
-            bleRemotePostKatnissDelayMs = if (
-                QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active ||
-                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active
-            ) 480L else 340L,
+            bleRemotePostKatnissDelayMs = when {
+                QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active -> 520L
+                QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active -> 480L
+                else -> 340L
+            },
             retryZeroAudioBleMicOnce = QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY in active ||
                 QUIRK_XIAOMI_TV_A2_P1_BLE_MIC in active,
             preferIntentSpeechForBleRemote = false,

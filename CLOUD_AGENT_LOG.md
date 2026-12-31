@@ -23,3 +23,9 @@
 - **Release Notes:** Исправлено автоматическое подключение Wi-Fi после включения ТВ на новых моделях Xiaomi (HyperOS).
 - **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt,app/src/main/java/com/example/smarttvtuner/WifiStartupDiagnosticsProbe.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt,
 
+## v2.1.2 (code 32) — Issue #40 (2026-12-31 18:33 UTC)
+- **Тип:** autofix_ready
+- **Описание:** Обновлен квирк QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY в DeviceQuirks.kt: установлен bleRemotePostKatnissDelayM
+- **Release Notes:** - DeviceQuirks.kt: увеличен bleRemotePostKatnissDelayMs до 520 мс для QUIRK_XIAOMI_STICK_4K_BLE_MIC_RECOVERY (Xiaomi TV Stick 4K). - DeviceQuirksTest.kt: актуализирован юнит-тест проверки задержки bleRemotePostKatnissDelayMs для Mi Stick 4K.
+- **Изменённые файлы:** app/build.gradle.kts,app/src/main/java/com/example/smarttvtuner/DeviceQuirks.kt,app/src/main/java/com/example/smarttvtuner/model/LauncherModels.kt,app/src/test/java/com/example/smarttvtuner/DeviceQuirksTest.kt,
+

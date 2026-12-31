@@ -135,7 +135,7 @@ class DeviceQuirksTest {
     @Test
     fun miStick4kBleMicRecoveryQuirk_activatesOnlyOnXiaomiTvStick4k() {
         val stick = DeviceQuirks.resolve(XIAOMI_TV_STICK_4K)
-        assertEquals(480L, stick.bleRemotePostKatnissDelayMs)
+        assertEquals(520L, stick.bleRemotePostKatnissDelayMs)
         assertTrue(stick.retryZeroAudioBleMicOnce)
         assertFalse(stick.preferIntentSpeechForBleRemote)
 
